@@ -1,0 +1,17 @@
+{
+  "name": "SettleUp: Group Bill Ledger",
+  "short_name": "SettleUp",
+  "description": "Receipt reader and deterministic bill splitter with live claim rooms and UPI links.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#141413",
+  "theme_color": "#141413",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
