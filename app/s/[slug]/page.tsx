@@ -13,7 +13,11 @@ import { formatPaise } from '@/lib/split/allocate';
 import { computeSplit } from '@/lib/split/computeSplit';
 import { computeSessionBadges } from '@/lib/stats/badges';
 import { getSupabaseBrowserClient } from '@/lib/supabase/client';
-import type { SessionSnapshot } from '@/lib/types';
+import {
+  isParticipantReady,
+  withParticipantReadyTag,
+  type SessionSnapshot,
+} from '@/lib/types';
 
 function PublicRoomContent() {
   const params = useParams<{ slug: string }>();
@@ -31,6 +35,7 @@ function PublicRoomContent() {
   const [preorderSharedWith, setPreorderSharedWith] = useState<string[]>([]);
 
   const [showMobileBreakdown, setShowMobileBreakdown] = useState(false);
+  const [showMobileQr, setShowMobileQr] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [flagMessage, setFlagMessage] = useState<string | null>(null);
 
@@ -172,7 +177,11 @@ function PublicRoomContent() {
 
   async function roomPost(body: Record<string, unknown>) {
     const action = body.action as string;
-    if (action === 'toggle_claim' || action === 'set_tags') {
+    if (
+      action === 'toggle_claim' ||
+      action === 'set_tags' ||
+      action === 'confirm_claims'
+    ) {
       setSnapshot((prev) => {
         if (!prev) return prev;
         if (action === 'toggle_claim') {
@@ -182,13 +191,21 @@ function PublicRoomContent() {
           const filtered = prev.claims.filter(
             (c) => !(c.item_id === itemId && c.participant_id === participantId)
           );
-          if (weight <= 0) return { ...prev, claims: filtered };
+          const nextClaims =
+            weight <= 0
+              ? filtered
+              : [
+                  ...filtered,
+                  { item_id: itemId, participant_id: participantId, weight, origin: 'manual' as const },
+                ];
           return {
             ...prev,
-            claims: [
-              ...filtered,
-              { item_id: itemId, participant_id: participantId, weight, origin: 'manual' },
-            ],
+            claims: nextClaims,
+            participants: prev.participants.map((p) =>
+              p.id === participantId
+                ? { ...p, tags: withParticipantReadyTag(p.tags, false) }
+                : p
+            ),
           };
         }
         if (action === 'set_tags') {
@@ -198,6 +215,18 @@ function PublicRoomContent() {
             ...prev,
             participants: prev.participants.map((p) =>
               p.id === participantId ? { ...p, tags } : p
+            ),
+          };
+        }
+        if (action === 'confirm_claims') {
+          const participantId = body.participantId as string;
+          const confirmed = Boolean(body.confirmed);
+          return {
+            ...prev,
+            participants: prev.participants.map((p) =>
+              p.id === participantId
+                ? { ...p, tags: withParticipantReadyTag(p.tags, confirmed) }
+                : p
             ),
           };
         }
@@ -330,6 +359,15 @@ function PublicRoomContent() {
   const { session, participants, items, claims, preorders } = snapshot;
   const isLockedOrSettled =
     session.status === 'locked' || session.status === 'settled';
+  const myConfirmed = me ? isParticipantReady(me) : false;
+  const isClaimEditLocked =
+    isLockedOrSettled || (session.status === 'open' && myConfirmed);
+  const myClaimedItemsCount = me
+    ? claims.filter((c) => c.participant_id === me.id && c.weight > 0).length
+    : 0;
+  const isPayer = payer && me ? me.id === payer.id : false;
+  const canPay =
+    isLockedOrSettled && !isPayer && (mySplit?.displayTotalPaise ?? 0) > 0;
   const badges = computeSessionBadges(snapshot, split);
 
   if (!me) {
@@ -593,7 +631,29 @@ function PublicRoomContent() {
             <div className="space-y-2.5">
               {isLockedOrSettled && (
                 <div className="rounded-lg bg-[#261F10] border border-[#4F3D17] p-3.5 text-xs font-semibold text-[#FBBF24]">
-                  Bill is locked by the host. Review your total and settle below.
+                  Bill is verified and locked by the host. Review your total and pay below.
+                </div>
+              )}
+
+              {session.status === 'open' && myConfirmed && (
+                <div className="rounded-lg bg-[#14261B] border border-[#234730] p-3.5 flex items-center justify-between gap-3">
+                  <div className="text-xs text-[#4ADE80] font-medium">
+                    Selections saved ({myClaimedItemsCount} item
+                    {myClaimedItemsCount === 1 ? '' : 's'}). UPI QR &amp; pay link unlock once the host verifies the bill.
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      roomPost({
+                        action: 'confirm_claims',
+                        participantId: me.id,
+                        confirmed: false,
+                      })
+                    }
+                    className="px-2.5 py-1.5 rounded bg-[#10100F] border border-[#234730] text-[11px] font-semibold text-[#F3EFE6] shrink-0 cursor-pointer"
+                  >
+                    Edit Selections
+                  </button>
                 </div>
               )}
 
@@ -657,7 +717,7 @@ function PublicRoomContent() {
                     <div className="flex items-center justify-between gap-3">
                       <button
                         type="button"
-                        disabled={isLockedOrSettled}
+                        disabled={isClaimEditLocked}
                         onClick={() =>
                           roomPost({
                             action: 'toggle_claim',
@@ -707,7 +767,7 @@ function PublicRoomContent() {
                       </div>
                     </div>
 
-                    {myClaim && !isLockedOrSettled && (
+                    {myClaim && !isClaimEditLocked && (
                       <div className="mt-2.5 pt-2.5 border-t border-[#2E2C27] flex flex-wrap items-center justify-between gap-2">
                         <span className="text-[11px] font-mono text-[#A8A296]">
                           Your portion:
@@ -792,13 +852,72 @@ function PublicRoomContent() {
               </div>
             )}
 
-            {payer && me.id !== payer.id && (mySplit?.displayTotalPaise ?? 0) > 0 && (
+            {session.status === 'open' && (
+              <div className="pt-3 border-t border-[#2E2C27] space-y-2.5">
+                <div className="flex items-center justify-between text-xs text-[#A8A296]">
+                  <span>Selected items</span>
+                  <span className="font-mono text-[#F3EFE6] tabular-nums">
+                    {myClaimedItemsCount} of {items.length}
+                  </span>
+                </div>
+
+                {split.unassignedItems.length > 0 && (
+                  <div className="p-2.5 rounded bg-[#261F10] border border-[#4F3D17] text-xs text-[#FBBF24]">
+                    {split.unassignedItems.length} item
+                    {split.unassignedItems.length > 1 ? 's' : ''} still unclaimed on this bill; totals may change until verified.
+                  </div>
+                )}
+
+                {myClaimedItemsCount === 0 && (
+                  <p className="text-xs text-[#757066]">
+                    Tap the dishes you had on the left before verifying.
+                  </p>
+                )}
+
+                {!myConfirmed ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      roomPost({
+                        action: 'confirm_claims',
+                        participantId: me.id,
+                        confirmed: true,
+                      })
+                    }
+                    className="w-full py-3 rounded bg-[#D97706] hover:bg-[#E58A17] text-[#141413] text-sm font-bold cursor-pointer"
+                  >
+                    Done / Verify My Items
+                  </button>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="p-3 rounded bg-[#14261B] border border-[#234730] text-xs text-[#4ADE80] leading-relaxed">
+                      Selections saved. UPI QR &amp; pay link unlock once the host verifies the bill.
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        roomPost({
+                          action: 'confirm_claims',
+                          participantId: me.id,
+                          confirmed: false,
+                        })
+                      }
+                      className="w-full py-2 rounded bg-[#10100F] border border-[#2E2C27] hover:border-[#47443C] text-xs font-semibold text-[#A8A296] hover:text-[#F3EFE6] cursor-pointer"
+                    >
+                      Edit Selections
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {canPay && (
               <div className="pt-3 border-t border-[#2E2C27] space-y-3 text-center">
                 {qrDataUrl ? (
                   <div className="space-y-2">
                     <div className="text-xs font-mono text-[#A8A296] flex items-center justify-center gap-1.5">
                       <QrMark className="w-3.5 h-3.5 text-[#D97706]" />
-                      Scan to pay {payer.name} ({payer.upi_id})
+                      Scan to pay {payer?.name} ({payer?.upi_id})
                     </div>
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
@@ -806,10 +925,18 @@ function PublicRoomContent() {
                       alt="UPI QR"
                       className="mx-auto w-44 h-44 rounded border border-[#2E2C27] bg-white p-2"
                     />
+                    {upiLink && !me.paid && (
+                      <a
+                        href={upiLink}
+                        className="block w-full py-2.5 rounded bg-[#10100F] border border-[#2E2C27] hover:border-[#D97706] text-xs font-bold text-[#F3EFE6]"
+                      >
+                        Open UPI App ({formatPaise(mySplit?.displayTotalPaise ?? 0, session.currency)})
+                      </a>
+                    )}
                   </div>
                 ) : (
                   <div className="text-xs text-[#757066]">
-                    Pay {payer.name} once the host adds a UPI ID.
+                    Pay {payer?.name} once the host adds a UPI ID.
                   </div>
                 )}
 
@@ -889,6 +1016,26 @@ function PublicRoomContent() {
           </div>
         )}
 
+        {showMobileQr && canPay && qrDataUrl && (
+          <div className="px-4 py-3 border-b border-[#2E2C27] bg-[#10100F] text-center space-y-2">
+            <div className="text-[11px] font-mono text-[#A8A296]">
+              Scan to pay {payer?.name} ({payer?.upi_id})
+            </div>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={qrDataUrl}
+              alt="UPI QR"
+              className="mx-auto w-40 h-40 rounded border border-[#2E2C27] bg-white p-1.5"
+            />
+          </div>
+        )}
+
+        {session.status === 'open' && myConfirmed && (
+          <div className="px-4 py-1.5 border-b border-[#234730] bg-[#14261B] text-[11px] text-[#4ADE80] text-center">
+            Selections saved. UPI QR &amp; pay link unlock once the host verifies the bill.
+          </div>
+        )}
+
         <div className="px-4 py-3 flex items-center justify-between gap-3">
           <button
             type="button"
@@ -905,7 +1052,46 @@ function PublicRoomContent() {
           </button>
 
           <div className="flex items-center gap-2">
-            {upiLink && !me.paid && (
+            {session.status === 'open' && !myConfirmed && (
+              <button
+                type="button"
+                onClick={() =>
+                  roomPost({
+                    action: 'confirm_claims',
+                    participantId: me.id,
+                    confirmed: true,
+                  })
+                }
+                className="px-3.5 py-2.5 rounded bg-[#D97706] hover:bg-[#E58A17] text-[#141413] text-xs font-bold cursor-pointer"
+              >
+                Done / Verify My Items
+              </button>
+            )}
+            {session.status === 'open' && myConfirmed && (
+              <button
+                type="button"
+                onClick={() =>
+                  roomPost({
+                    action: 'confirm_claims',
+                    participantId: me.id,
+                    confirmed: false,
+                  })
+                }
+                className="px-3 py-2 rounded bg-[#14261B] border border-[#234730] text-[#4ADE80] text-xs font-semibold cursor-pointer"
+              >
+                Ready · Edit
+              </button>
+            )}
+            {canPay && qrDataUrl && (
+              <button
+                type="button"
+                onClick={() => setShowMobileQr((s) => !s)}
+                className="px-2.5 py-2.5 rounded bg-[#10100F] border border-[#2E2C27] text-[#F3EFE6] text-xs font-semibold cursor-pointer"
+              >
+                {showMobileQr ? 'Hide QR' : 'QR'}
+              </button>
+            )}
+            {canPay && upiLink && !me.paid && (
               <a
                 href={upiLink}
                 className="px-4 py-2.5 rounded bg-[#D97706] text-[#141413] text-xs font-bold"
@@ -913,20 +1099,17 @@ function PublicRoomContent() {
                 Pay {formatPaise(mySplit?.displayTotalPaise ?? 0, session.currency)}
               </a>
             )}
-            {payer &&
-              me.id !== payer.id &&
-              !me.paid &&
-              (mySplit?.displayTotalPaise ?? 0) > 0 && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    roomPost({ action: 'mark_self_paid', participantId: me.id })
-                  }
-                  className="px-3.5 py-2.5 rounded bg-[#14261B] border border-[#234730] text-[#4ADE80] text-xs font-bold cursor-pointer"
-                >
-                  I Paid
-                </button>
-              )}
+            {canPay && !me.paid && (
+              <button
+                type="button"
+                onClick={() =>
+                  roomPost({ action: 'mark_self_paid', participantId: me.id })
+                }
+                className="px-3.5 py-2.5 rounded bg-[#14261B] border border-[#234730] text-[#4ADE80] text-xs font-bold cursor-pointer"
+              >
+                I Paid
+              </button>
+            )}
             {me.paid && (
               <span className="px-3 py-2 rounded bg-[#14261B] border border-[#234730] text-[#4ADE80] font-mono text-xs uppercase">
                 Paid

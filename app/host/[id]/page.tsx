@@ -545,12 +545,22 @@ function HostWorkspaceContent() {
                 key={st.id}
                 type="button"
                 title={st.hint}
-                onClick={() =>
+                onClick={() => {
+                  if (
+                    st.id === 'locked' &&
+                    session.status === 'open' &&
+                    split.unassignedItems.length > 0 &&
+                    !confirm(
+                      `${split.unassignedItems.length} item(s) are still unclaimed. Unlock UPI payment anyway?`
+                    )
+                  ) {
+                    return;
+                  }
                   handleHostAction({
                     action: 'update_session',
                     patch: { status: st.id },
-                  })
-                }
+                  });
+                }}
                 className={`px-3 py-1 rounded font-semibold transition-colors cursor-pointer ${
                   session.status === st.id
                     ? 'bg-[#D97706] text-[#141413]'
@@ -594,12 +604,23 @@ function HostWorkspaceContent() {
             <span className="text-[#757066] font-mono">Status:</span>
             <select
               value={session.status}
-              onChange={(e) =>
+              onChange={(e) => {
+                const nextStatus = e.target.value;
+                if (
+                  nextStatus === 'locked' &&
+                  session.status === 'open' &&
+                  split.unassignedItems.length > 0 &&
+                  !confirm(
+                    `${split.unassignedItems.length} item(s) are still unclaimed. Unlock UPI payment anyway?`
+                  )
+                ) {
+                  return;
+                }
                 handleHostAction({
                   action: 'update_session',
-                  patch: { status: e.target.value },
-                })
-              }
+                  patch: { status: nextStatus },
+                });
+              }}
               className="px-2 py-0.5 rounded border border-[#2E2C27] bg-[#1C1B19] font-semibold text-[#D97706]"
             >
               <option value="preorder">Pre-order</option>

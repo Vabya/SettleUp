@@ -20,8 +20,9 @@ import {
 } from '@/lib/pay/upi';
 import { formatPaise } from '@/lib/split/allocate';
 import type { SplitResult } from '@/lib/split/computeSplit';
+import { buildClaimVerificationReport } from '@/lib/split/verify';
 import { computeSessionBadges } from '@/lib/stats/badges';
-import type { SessionSnapshot } from '@/lib/types';
+import { isParticipantReady, type SessionSnapshot } from '@/lib/types';
 
 interface Props {
   snapshot: SessionSnapshot;
@@ -216,6 +217,35 @@ export function PeopleRulesSettlePanel({
     roomUrl,
   });
 
+  const verifyReport = buildClaimVerificationReport(snapshot, split);
+
+  async function handleVerifyAndUnlock() {
+    const warnings: string[] = [];
+    if (verifyReport.unassignedCount > 0) {
+      warnings.push(
+        `${verifyReport.unassignedCount} item(s) still unclaimed (${split.unassignedItems
+          .map((u) => u.name)
+          .slice(0, 3)
+          .join(', ')}${verifyReport.unassignedCount > 3 ? '...' : ''}).`
+      );
+    }
+    if (verifyReport.suspiciousClaims.length > 0) {
+      warnings.push(...verifyReport.suspiciousClaims.slice(0, 2));
+    }
+    if (
+      warnings.length > 0 &&
+      !confirm(
+        `${warnings.join('\n')}\n\nUnlock UPI payment anyway?`
+      )
+    ) {
+      return;
+    }
+    await onHostAction({
+      action: 'update_session',
+      patch: { status: 'locked' },
+    });
+  }
+
   return (
     <div className="space-y-4">
       {/* Participants & Payer */}
@@ -223,6 +253,11 @@ export function PeopleRulesSettlePanel({
         <div className="flex items-center justify-between">
           <h3 className="text-xs font-mono uppercase tracking-wider text-[#A8A296]">
             People ({participants.length})
+            {session.status === 'open' && participants.length > 0 && (
+              <span className="ml-2 text-[#4ADE80]">
+                {verifyReport.readyParticipants.length}/{participants.length} ready
+              </span>
+            )}
           </h3>
           {participants.length >= 2 && (
             <button
@@ -359,6 +394,11 @@ export function PeopleRulesSettlePanel({
                 {p.id === payer?.id && (
                   <span className="ml-2 text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-[#261F10] border border-[#4F3D17] text-[#FBBF24]">
                     Payer
+                  </span>
+                )}
+                {isParticipantReady(p) && (
+                  <span className="ml-1.5 text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-[#14261B] border border-[#234730] text-[#4ADE80]">
+                    Ready
                   </span>
                 )}
               </span>
@@ -687,6 +727,68 @@ export function PeopleRulesSettlePanel({
           <div className="text-[11px] font-mono text-[#FBBF24] bg-[#261F10] border border-[#4F3D17] px-2.5 py-1.5 rounded">
             Rounded up to next ₹1. Surplus:{' '}
             {formatPaise(split.displaySurplusPaise, session.currency)}
+          </div>
+        )}
+
+        {session.status === 'open' && (
+          <div className="rounded border border-[#2E2C27] bg-[#10100F] p-3 space-y-2">
+            {(verifyReport.unassignedCount > 0 ||
+              verifyReport.suspiciousClaims.length > 0 ||
+              verifyReport.pendingNonPayers.length > 0) ? (
+              <ul className="text-[11px] space-y-1 text-[#FBBF24] list-disc pl-4">
+                {verifyReport.unassignedCount > 0 && (
+                  <li>
+                    {verifyReport.unassignedCount} unclaimed item
+                    {verifyReport.unassignedCount > 1 ? 's' : ''}:{' '}
+                    {split.unassignedItems
+                      .map((u) => u.name)
+                      .slice(0, 3)
+                      .join(', ')}
+                    {verifyReport.unassignedCount > 3 ? '...' : ''}
+                  </li>
+                )}
+                {verifyReport.suspiciousClaims.map((msg, idx) => (
+                  <li key={idx}>{msg}</li>
+                ))}
+                {verifyReport.pendingNonPayers.length > 0 && (
+                  <li className="text-[#A8A296]">
+                    Waiting on {verifyReport.pendingNonPayers.length} to tap Done:{' '}
+                    {verifyReport.pendingNonPayers.map((x) => x.name).join(', ')}
+                  </li>
+                )}
+              </ul>
+            ) : (
+              <div className="text-[11px] text-[#4ADE80]">
+                All items claimed and all friends verified. Ready to unlock payment.
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={handleVerifyAndUnlock}
+              className="w-full py-2 rounded bg-[#D97706] hover:bg-[#E58A17] text-[#141413] text-xs font-bold cursor-pointer"
+            >
+              Verify &amp; Unlock Payment
+            </button>
+          </div>
+        )}
+
+        {session.status === 'locked' && (
+          <div className="rounded border border-[#234730] bg-[#14261B] px-3 py-2 flex items-center justify-between gap-2 text-[11px]">
+            <span className="text-[#4ADE80] font-medium">
+              Payment unlocked. Friends can view UPI QR &amp; pay.
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                onHostAction({
+                  action: 'update_session',
+                  patch: { status: 'open' },
+                })
+              }
+              className="px-2 py-1 rounded bg-[#10100F] border border-[#234730] text-[#F3EFE6] font-semibold shrink-0 cursor-pointer"
+            >
+              Re-open
+            </button>
           </div>
         )}
 

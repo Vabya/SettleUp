@@ -11,7 +11,18 @@ export type ItemTag =
   | 'veg'
   | 'non_veg';
 
-export type ParticipantTag = 'non_drinker' | 'vegetarian' | string;
+export type ParticipantTag = 'non_drinker' | 'vegetarian' | 'claims_ready' | string;
+
+export const CLAIMS_READY_TAG = 'claims_ready' as const;
+
+export function isParticipantReady(participant: Pick<Participant, 'tags'>): boolean {
+  return participant.tags.includes(CLAIMS_READY_TAG);
+}
+
+export function withParticipantReadyTag(tags: string[], ready: boolean): string[] {
+  const cleaned = tags.filter((t) => t !== CLAIMS_READY_TAG);
+  return ready ? [...cleaned, CLAIMS_READY_TAG] : cleaned;
+}
 
 export interface Session {
   id: string;

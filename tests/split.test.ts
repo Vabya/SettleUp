@@ -3,13 +3,16 @@ import fc from 'fast-check';
 import { allocate, formatPaise, rupeesToPaise } from '@/lib/split/allocate';
 import { computeSplit } from '@/lib/split/computeSplit';
 import { auditReceipt } from '@/lib/split/audit';
-import type {
-  Charge,
-  Claim,
-  Item,
-  Participant,
-  PublicSession,
-  Rule,
+import { buildClaimVerificationReport } from '@/lib/split/verify';
+import {
+  isParticipantReady,
+  withParticipantReadyTag,
+  type Charge,
+  type Claim,
+  type Item,
+  type Participant,
+  type PublicSession,
+  type Rule,
 } from '@/lib/types';
 
 function makeSession(overrides: Partial<PublicSession> = {}): PublicSession {
@@ -459,5 +462,40 @@ describe('auditReceipt', () => {
       receiptCharges
     );
     expect(audit.status).toBe('ok');
+  });
+
+  it('tracks participant ready verification tags and flags unclaimed or suspicious claims before unlock', () => {
+    const p1 = makeParticipant('p1', 'Host');
+    const p2 = makeParticipant('p2', 'Siddha');
+    const p3 = makeParticipant('p3', 'Priya');
+
+    expect(isParticipantReady(p2)).toBe(false);
+    p2.tags = withParticipantReadyTag(p2.tags, true);
+    expect(isParticipantReady(p2)).toBe(true);
+    p2.tags = withParticipantReadyTag(p2.tags, false);
+    expect(isParticipantReady(p2)).toBe(false);
+
+    const p2Ready = { ...p2, tags: withParticipantReadyTag(p2.tags, true) };
+    const items: Item[] = [
+      { id: 'i1', session_id: 's1', receipt_id: 'r1', name: 'Garlic Butter Naan', qty: 8, unit_price_paise: 7000, line_total_paise: 56000, tags: [], tags_source: 'ai', source: 'receipt' },
+      { id: 'i2', session_id: 's1', receipt_id: 'r1', name: 'Masala Kulcha', qty: 1, unit_price_paise: 9000, line_total_paise: 9000, tags: [], tags_source: 'ai', source: 'receipt' },
+    ];
+    const claims: Claim[] = [
+      { item_id: 'i1', participant_id: 'p2', weight: 1, origin: 'manual' },
+    ];
+    const session = makeSession({ payer_participant_id: 'p1', status: 'open' });
+    const participants = [p1, p2Ready, p3];
+    const split = computeSplit({ session, participants, items, charges: [], claims, rules: [] });
+
+    const report = buildClaimVerificationReport(
+      { session, participants, items, claims },
+      split
+    );
+    expect(report.readyParticipants.map((p) => p.name)).toEqual(['Siddha']);
+    expect(report.pendingNonPayers.map((p) => p.name)).toEqual(['Priya']);
+    expect(report.unassignedCount).toBe(1);
+    expect(report.suspiciousClaims).toHaveLength(1);
+    expect(report.suspiciousClaims[0]).toContain('Garlic Butter Naan (x8)');
+    expect(report.hasWarnings).toBe(true);
   });
 });

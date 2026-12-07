@@ -10,6 +10,7 @@ import {
 } from '@/lib/db/repository';
 import { checkRateLimit } from '@/lib/rateLimit';
 import { computeSplit } from '@/lib/split/computeSplit';
+import { isParticipantReady, withParticipantReadyTag } from '@/lib/types';
 
 const RoomActionSchema = z.discriminatedUnion('action', [
   z.object({
@@ -27,6 +28,11 @@ const RoomActionSchema = z.discriminatedUnion('action', [
     participantId: z.string().uuid(),
     itemId: z.string().uuid(),
     weight: z.number().min(0).max(100),
+  }),
+  z.object({
+    action: z.literal('confirm_claims'),
+    participantId: z.string().uuid(),
+    confirmed: z.boolean(),
   }),
   z.object({
     action: z.literal('mark_self_paid'),
@@ -116,6 +122,32 @@ export async function POST(
           origin: 'manual',
         });
       }
+      const actor = snapshot.participants.find((p) => p.id === parsed.participantId);
+      if (actor && isParticipantReady(actor)) {
+        await updateParticipant(snapshot.session.id, parsed.participantId, {
+          tags: withParticipantReadyTag(actor.tags, false),
+        });
+      }
+      const updated = await getSessionSnapshotBySlug(slug);
+      return NextResponse.json({ snapshot: updated });
+    }
+
+    if (parsed.action === 'confirm_claims') {
+      if (snapshot.session.status !== 'open') {
+        return NextResponse.json(
+          { error: 'Claims can only be verified while Open Claim is active.' },
+          { status: 400 }
+        );
+      }
+      const participant = snapshot.participants.find(
+        (p) => p.id === parsed.participantId
+      );
+      if (!participant) {
+        return NextResponse.json({ error: 'Participant not found' }, { status: 404 });
+      }
+      await updateParticipant(snapshot.session.id, parsed.participantId, {
+        tags: withParticipantReadyTag(participant.tags, parsed.confirmed),
+      });
       const updated = await getSessionSnapshotBySlug(slug);
       return NextResponse.json({ snapshot: updated });
     }
