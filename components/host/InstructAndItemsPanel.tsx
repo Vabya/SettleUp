@@ -375,16 +375,6 @@ export function InstructAndItemsPanel({
           )}
         </div>
 
-        <div className="text-[11px] font-mono text-[#757066] leading-relaxed overflow-x-auto whitespace-nowrap">
-          <span className="text-[#A8A296]">Item / Name1 Name2</span>
-          {' · '}
-          <span className="text-[#A8A296]">Item / Name1 1, Name2 0.5</span>
-          {' · '}
-          <span className="text-[#A8A296]">Item / everyone except Name</span>
-          {' · '}
-          <span className="text-[#A8A296]">+ Extra Item 150/- / Name1 Name2</span>
-        </div>
-
         <form onSubmit={handleParse} className="space-y-2.5">
           <textarea
             rows={4}
