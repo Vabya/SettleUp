@@ -344,10 +344,27 @@ function NewSessionContent() {
                 names: missingFriends,
               }),
             });
+            const addData = await addRes.json().catch(() => ({}));
             if (!addRes.ok) {
-              const errData = await addRes.json().catch(() => ({}));
-              throw new Error(errData.error || 'Failed to add friends');
+              throw new Error(addData.error || 'Failed to add friends');
             }
+            if (addData.snapshot) {
+              await saveLocalSessionCache({
+                sessionId: sid,
+                hostToken: tok,
+                snapshot: addData.snapshot,
+                updatedAt: Date.now(),
+                pendingSync: false,
+              });
+            }
+          } else {
+            await saveLocalSessionCache({
+              sessionId: sid,
+              hostToken: tok,
+              snapshot: cur,
+              updatedAt: Date.now(),
+              pendingSync: false,
+            });
           }
         }
 
@@ -384,6 +401,13 @@ function NewSessionContent() {
       if (!res.ok) throw new Error(data.error || 'Could not create session');
 
       const { snapshot, hostToken } = data;
+      await saveLocalSessionCache({
+        sessionId: snapshot.session.id,
+        hostToken,
+        snapshot,
+        updatedAt: Date.now(),
+        pendingSync: false,
+      });
       saveHostSessionMeta({
         id: snapshot.session.id,
         hostToken,

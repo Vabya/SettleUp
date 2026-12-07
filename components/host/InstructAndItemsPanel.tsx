@@ -377,7 +377,7 @@ export function InstructAndItemsPanel({
             rows={3}
             value={instruction}
             onChange={(e) => setInstruction(e.target.value)}
-            placeholder="Paste item/person blocks or write instructions (e.g. Cheese corn omlete / Sarenya Amrit, + red sauce pasta 300/- / Vabya Kritesh, you and vabya are same)"
+            placeholder="Paste item/person blocks or write instructions (e.g. Cheese omelette / Rahul Priya, + pasta 300/- / Rahul Aman)"
             className="w-full px-3 py-2.5 rounded bg-[#10100F] border border-[#2E2C27] text-sm text-[#F3EFE6] placeholder:text-[#757066] focus:outline-none focus:border-[#D97706]"
           />
           <div className="flex items-center justify-between gap-2">

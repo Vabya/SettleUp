@@ -47,50 +47,55 @@ function HostWorkspaceContent() {
 
   const pendingSyncRef = useRef(0);
   const actionQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const inFlightSessionRef = useRef<Promise<void> | null>(null);
 
   const loadSession = useCallback(async () => {
-    try {
-      const localToken = getHostTokenForSession(sessionId) || '';
-      if (localToken) setHostToken(localToken);
+    if (inFlightSessionRef.current) return inFlightSessionRef.current;
 
-      const cached = await getLocalSessionCache(sessionId);
-      if (cached && !navigator.onLine) {
-        setSnapshot(cached.snapshot);
-        if (cached.hostToken) setHostToken(cached.hostToken);
-        setLoading(false);
-        return;
-      }
+    const task = (async () => {
+      try {
+        const localToken = getHostTokenForSession(sessionId) || '';
+        if (localToken) setHostToken(localToken);
 
-      const res = await fetch(`/api/sessions/${sessionId}`, {
-        cache: 'no-store',
-      });
-      if (!res.ok) {
+        const cached = await getLocalSessionCache(sessionId);
         if (cached) {
-          setSnapshot(cached.snapshot);
-          if (cached.hostToken) setHostToken(cached.hostToken);
+          setSnapshot((prev) => prev ?? cached.snapshot);
+          if (cached.hostToken && !localToken) setHostToken(cached.hostToken);
           setLoading(false);
-          return;
+          if (!navigator.onLine) return;
         }
-        throw new Error('Session not found');
-      }
-      const data = await res.json();
-      if (pendingSyncRef.current === 0) {
-        setSnapshot(data.snapshot);
-      }
-      if (data.snapshot && localToken) {
-        await saveLocalSessionCache({
-          sessionId,
-          hostToken: localToken,
-          snapshot: data.snapshot,
-          updatedAt: Date.now(),
-          pendingSync: false,
+
+        const res = await fetch(`/api/sessions/${sessionId}`, {
+          cache: 'no-store',
         });
+        if (!res.ok) {
+          if (cached) return;
+          throw new Error('Session not found');
+        }
+        const data = await res.json();
+        setError(null);
+        if (pendingSyncRef.current === 0) {
+          setSnapshot(data.snapshot);
+        }
+        if (data.snapshot && (localToken || cached?.hostToken)) {
+          await saveLocalSessionCache({
+            sessionId,
+            hostToken: localToken || cached!.hostToken,
+            snapshot: data.snapshot,
+            updatedAt: Date.now(),
+            pendingSync: false,
+          });
+        }
+      } catch (e) {
+        setError(e instanceof Error ? e.message : 'Failed to load session');
+      } finally {
+        setLoading(false);
+        inFlightSessionRef.current = null;
       }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load session');
-    } finally {
-      setLoading(false);
-    }
+    })();
+
+    inFlightSessionRef.current = task;
+    return task;
   }, [sessionId]);
 
   const refreshCaptures = useCallback(async () => {

@@ -38,11 +38,18 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const snapshot = await getSessionSnapshotById(id);
-  if (!snapshot) {
-    return NextResponse.json({ error: 'Session not found' }, { status: 404 });
+  try {
+    const snapshot = await getSessionSnapshotById(id);
+    if (!snapshot) {
+      return NextResponse.json({ error: 'Session not found' }, { status: 404 });
+    }
+    return NextResponse.json({ snapshot });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : 'Temporary network error' },
+      { status: 503 }
+    );
   }
-  return NextResponse.json({ snapshot });
 }
 
 export async function PATCH(

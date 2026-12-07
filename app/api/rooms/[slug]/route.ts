@@ -13,9 +13,16 @@ export async function GET(
     return NextResponse.json({ error: 'Too many requests' }, { status: 429 });
   }
 
-  const snapshot = await getSessionSnapshotBySlug(slug);
-  if (!snapshot) {
-    return NextResponse.json({ error: 'Room not found' }, { status: 404 });
+  try {
+    const snapshot = await getSessionSnapshotBySlug(slug);
+    if (!snapshot) {
+      return NextResponse.json({ error: 'Room not found' }, { status: 404 });
+    }
+    return NextResponse.json({ snapshot });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : 'Temporary network error' },
+      { status: 503 }
+    );
   }
-  return NextResponse.json({ snapshot });
 }

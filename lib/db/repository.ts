@@ -199,18 +199,104 @@ export async function createSession(input: CreateSessionInput): Promise<{
   });
 }
 
+const hostHashCache = new Map<string, string>();
+const signedUrlCache = new Map<string, { url: string; exp: number }>();
+
+const HOST_SNAPSHOT_SELECT =
+  '*, participants(*), receipts(id,session_id,idempotency_key,merchant,image_path,printed_subtotal_paise,printed_total_paise,audit_status,created_at), items(*, claims(*)), charges(*), rules(*), preorders(*), ops_log(*), settle_events(*)';
+
+const ROOM_SNAPSHOT_SELECT =
+  '*, participants(*), receipts(id,session_id,idempotency_key,merchant,image_path,printed_subtotal_paise,printed_total_paise,audit_status,created_at), items(*, claims(*)), charges(*), rules(*), preorders(*), settle_events(*)';
+
+type EmbeddedItemRow = Item & { claims?: Claim[] };
+type EmbeddedSessionRow = Session & {
+  participants?: Participant[];
+  receipts?: Receipt[];
+  items?: EmbeddedItemRow[];
+  charges?: Charge[];
+  rules?: Rule[];
+  preorders?: Preorder[];
+  ops_log?: OpsLogEntry[];
+  settle_events?: SettleEvent[];
+};
+
+async function mapEmbeddedRowToSnapshot(
+  row: EmbeddedSessionRow,
+  includeSignedUrls: boolean
+): Promise<SessionSnapshot> {
+  if (row.host_token_hash) {
+    hostHashCache.set(row.id, row.host_token_hash);
+  }
+
+  const rawItems = row.items ?? [];
+  const claims: Claim[] = [];
+  const items: Item[] = rawItems.map((it) => {
+    if (Array.isArray(it.claims)) {
+      claims.push(...it.claims);
+    }
+    const { claims: _c, ...rest } = it;
+    void _c;
+    return rest;
+  });
+
+  const receipts = (row.receipts ?? []) as Receipt[];
+  if (includeSignedUrls && receipts.length > 0 && isSupabaseServerConfigured()) {
+    const sb = getSupabaseServerClient()!;
+    const now = Date.now();
+    await Promise.all(
+      receipts.map(async (r) => {
+        if (!r.image_path || r.image_data_url) return;
+        const cached = signedUrlCache.get(r.image_path);
+        if (cached && cached.exp > now) {
+          r.image_data_url = cached.url;
+          return;
+        }
+        const { data: signed } = await sb.storage
+          .from('receipts')
+          .createSignedUrl(r.image_path, 3600);
+        if (signed?.signedUrl) {
+          r.image_data_url = signed.signedUrl;
+          signedUrlCache.set(r.image_path, {
+            url: signed.signedUrl,
+            exp: now + 30 * 60 * 1000,
+          });
+        }
+      })
+    );
+  }
+
+  const ops = [...(row.ops_log ?? [])].sort((a, b) => a.id - b.id);
+  const events = [...(row.settle_events ?? [])].sort((a, b) => a.id - b.id);
+
+  return {
+    session: toPublicSession(row),
+    participants: row.participants ?? [],
+    receipts,
+    items,
+    charges: row.charges ?? [],
+    claims,
+    rules: row.rules ?? [],
+    preorders: row.preorders ?? [],
+    ops_log: ops,
+    settle_events: events,
+  };
+}
+
 export async function getSessionSnapshotById(
   id: string
 ): Promise<SessionSnapshot | null> {
   if (isSupabaseServerConfigured()) {
     const sb = getSupabaseServerClient()!;
-    const { data: session, error } = await sb
+    const { data, error } = await sb
       .from('sessions')
-      .select('*')
+      .select(HOST_SNAPSHOT_SELECT)
       .eq('id', id)
       .maybeSingle();
-    if (error || !session) return null;
-    return fetchSupabaseChildren(session as Session);
+    if (error) {
+      throw new Error(`Database connection error: ${error.message}`);
+    }
+    if (!data) return null;
+    return mapEmbeddedRowToSnapshot(data as EmbeddedSessionRow, true);
   }
 
   const db = await readLocalDb();
@@ -224,76 +310,22 @@ export async function getSessionSnapshotBySlug(
 ): Promise<SessionSnapshot | null> {
   if (isSupabaseServerConfigured()) {
     const sb = getSupabaseServerClient()!;
-    const { data: session, error } = await sb
+    const { data, error } = await sb
       .from('sessions')
-      .select('*')
+      .select(ROOM_SNAPSHOT_SELECT)
       .eq('share_slug', slug)
       .maybeSingle();
-    if (error || !session) return null;
-    return fetchSupabaseChildren(session as Session);
+    if (error) {
+      throw new Error(`Database connection error: ${error.message}`);
+    }
+    if (!data) return null;
+    return mapEmbeddedRowToSnapshot(data as EmbeddedSessionRow, false);
   }
 
   const db = await readLocalDb();
   const session = db.sessions.find((s) => s.share_slug === slug);
   if (!session) return null;
   return buildSnapshotFromLocal(db, session);
-}
-
-async function fetchSupabaseChildren(session: Session): Promise<SessionSnapshot> {
-  const sb = getSupabaseServerClient()!;
-  const sid = session.id;
-  const [
-    participantsRes,
-    receiptsRes,
-    itemsRes,
-    chargesRes,
-    rulesRes,
-    preordersRes,
-    opsRes,
-    eventsRes,
-  ] = await Promise.all([
-    sb.from('participants').select('*').eq('session_id', sid),
-    sb.from('receipts').select('*').eq('session_id', sid),
-    sb.from('items').select('*').eq('session_id', sid),
-    sb.from('charges').select('*').eq('session_id', sid),
-    sb.from('rules').select('*').eq('session_id', sid),
-    sb.from('preorders').select('*').eq('session_id', sid),
-    sb.from('ops_log').select('*').eq('session_id', sid).order('id', { ascending: true }),
-    sb.from('settle_events').select('*').eq('session_id', sid).order('id', { ascending: true }),
-  ]);
-
-  const items = (itemsRes.data ?? []) as Item[];
-  const itemIds = items.map((i) => i.id);
-  const claimsRes =
-    itemIds.length > 0
-      ? await sb.from('claims').select('*').in('item_id', itemIds)
-      : { data: [] };
-
-  const receipts = (receiptsRes.data ?? []) as Receipt[];
-  // Generate short-lived signed URLs for stored receipt images
-  for (const r of receipts) {
-    if (r.image_path && !r.image_data_url) {
-      const { data: signed } = await sb.storage
-        .from('receipts')
-        .createSignedUrl(r.image_path, 3600);
-      if (signed?.signedUrl) {
-        r.image_data_url = signed.signedUrl;
-      }
-    }
-  }
-
-  return {
-    session: toPublicSession(session),
-    participants: (participantsRes.data ?? []) as Participant[],
-    receipts,
-    items,
-    charges: (chargesRes.data ?? []) as Charge[],
-    claims: (claimsRes.data ?? []) as Claim[],
-    rules: (rulesRes.data ?? []) as Rule[],
-    preorders: (preordersRes.data ?? []) as Preorder[],
-    ops_log: (opsRes.data ?? []) as OpsLogEntry[],
-    settle_events: (eventsRes.data ?? []) as SettleEvent[],
-  };
 }
 
 export async function verifyHostToken(
@@ -304,12 +336,18 @@ export async function verifyHostToken(
   const hash = hashHostToken(hostToken);
 
   if (isSupabaseServerConfigured()) {
+    const cached = hostHashCache.get(sessionId);
+    if (cached) return cached === hash;
+
     const sb = getSupabaseServerClient()!;
     const { data } = await sb
       .from('sessions')
       .select('host_token_hash')
       .eq('id', sessionId)
       .maybeSingle();
+    if (data?.host_token_hash) {
+      hostHashCache.set(sessionId, data.host_token_hash);
+    }
     return data?.host_token_hash === hash;
   }
 

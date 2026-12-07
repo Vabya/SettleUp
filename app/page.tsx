@@ -27,11 +27,11 @@ export default function HomePage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          title: 'Odisha Spice Kitchen (Sample)',
+          title: 'Hotel Inn Lunch (Sample)',
           status: 'open',
-          hostName: 'Kritesh',
-          upiId: 'kritesh@upi',
-          participantNames: ['Amrit', 'Sarenya', 'Vabya', 'Amit', 'Riya'],
+          hostName: 'Rahul',
+          upiId: 'rahul@upi',
+          participantNames: ['Priya', 'Aman', 'Neha', 'Rohan', 'Kiran'],
         }),
       });
       const data = await res.json();
@@ -170,7 +170,7 @@ export default function HomePage() {
                 disabled={creatingSample}
                 className="text-[#A8A296] hover:text-[#F3EFE6] underline underline-offset-4 disabled:opacity-50 cursor-pointer"
               >
-                {creatingSample ? 'Creating sample bill...' : 'Load sample bill (Odisha Spice Kitchen)'}
+                {creatingSample ? 'Creating sample bill...' : 'Load sample bill (Hotel Inn Lunch)'}
               </button>
               <span aria-hidden="true">·</span>
               <span>No account needed</span>

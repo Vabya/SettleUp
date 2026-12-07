@@ -36,25 +36,58 @@ function PublicRoomContent() {
 
   const pendingSyncRef = useRef(0);
   const actionQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const inFlightRoomRef = useRef<Promise<void> | null>(null);
 
   const loadRoom = useCallback(async () => {
-    try {
-      const res = await fetch(`/api/rooms/${slug}`, { cache: 'no-store' });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Room not found');
-      if (pendingSyncRef.current === 0) {
-        setSnapshot(data.snapshot);
+    if (inFlightRoomRef.current) return inFlightRoomRef.current;
+
+    const task = (async () => {
+      try {
+        let res = await fetch(`/api/rooms/${slug}`, { cache: 'no-store' });
+        if (res.status >= 500) {
+          res = await fetch(`/api/rooms/${slug}`, { cache: 'no-store' });
+        }
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Room not found');
+        setError(null);
+        if (pendingSyncRef.current === 0) {
+          setSnapshot(data.snapshot);
+          try {
+            sessionStorage.setItem(
+              `settleup_room_${slug}`,
+              JSON.stringify(data.snapshot)
+            );
+          } catch {
+            // Ignore quota errors
+          }
+        }
+      } catch (e) {
+        setError(e instanceof Error ? e.message : 'Could not load room');
+      } finally {
+        setLoading(false);
+        inFlightRoomRef.current = null;
       }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load room');
-    } finally {
-      setLoading(false);
-    }
+    })();
+
+    inFlightRoomRef.current = task;
+    return task;
   }, [slug]);
 
   useEffect(() => {
     const savedId = getGuestParticipantId(slug);
     if (savedId) setMyParticipantId(savedId);
+
+    // Hydrate instantly from sessionStorage if available while fetching fresh data
+    try {
+      const cached = sessionStorage.getItem(`settleup_room_${slug}`);
+      if (cached) {
+        setSnapshot(JSON.parse(cached) as SessionSnapshot);
+        setLoading(false);
+      }
+    } catch {
+      // Ignore parse errors
+    }
+
     loadRoom();
   }, [loadRoom, slug]);
 
@@ -275,8 +308,21 @@ function PublicRoomContent() {
 
   if (error || !snapshot || !split) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#141413] p-6 text-center text-sm font-semibold text-[#F87171]">
-        {error || 'Room not found'}
+      <div className="min-h-screen flex flex-col items-center justify-center bg-[#141413] p-6 text-center space-y-3">
+        <p className="text-sm font-semibold text-[#F87171]">
+          {error || 'Room not found'}
+        </p>
+        <button
+          type="button"
+          onClick={() => {
+            setLoading(true);
+            setError(null);
+            loadRoom();
+          }}
+          className="px-4 py-2 rounded bg-[#D97706] text-[#141413] text-xs font-bold cursor-pointer"
+        >
+          Retry
+        </button>
       </div>
     );
   }

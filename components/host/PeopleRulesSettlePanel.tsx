@@ -240,7 +240,7 @@ export function PeopleRulesSettlePanel({
             type="text"
             value={newPersonName}
             onChange={(e) => setNewPersonName(e.target.value)}
-            placeholder="Add friend (e.g. Kritesh)"
+            placeholder="Add friend name (e.g. Friend 1)"
             className="flex-1 px-3 py-1.5 rounded bg-[#10100F] border border-[#2E2C27] text-xs text-[#F3EFE6] placeholder:text-[#757066] focus:outline-none focus:border-[#D97706]"
           />
           <button
