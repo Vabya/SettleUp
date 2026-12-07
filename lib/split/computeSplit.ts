@@ -120,7 +120,7 @@ export function computeSplit(
     amountPaise: number;
   }> = [];
 
-  // Track tax-eligible item subtotals per participant (when exclude_off_receipt_from_tax is set)
+  // Track receipt-item subtotals per participant (when exclude_off_receipt_from_tax is set)
   const taxBasisByPerson = new Map<string, number>();
   const allItemBasisByPerson = new Map<string, number>();
   for (const p of participants) {
@@ -265,7 +265,9 @@ export function computeSplit(
       weights = targetParticipants.map(() => 1);
     } else {
       const basisMap =
-        charge.kind === 'tax' ? taxBasisByPerson : allItemBasisByPerson;
+        charge.kind === 'tax' || charge.kind === 'discount'
+          ? taxBasisByPerson
+          : allItemBasisByPerson;
       weights = participants.map((p) => Math.max(0, basisMap.get(p.id) ?? 0));
       const sumW = weights.reduce((a, b) => a + b, 0);
       if (sumW === 0) {

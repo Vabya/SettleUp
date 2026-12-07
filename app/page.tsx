@@ -95,13 +95,13 @@ export default function HomePage() {
     <div className="min-h-screen flex flex-col bg-[#141413] text-[#F3EFE6]">
       {/* Masthead */}
       <header className="border-b border-[#2E2C27] bg-[#141413]">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <div className="flex items-baseline gap-3">
-            <span className="font-display text-xl font-bold tracking-tight text-[#F3EFE6]">
+            <span className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#F3EFE6]">
               SettleUp
             </span>
             <span className="hidden sm:inline text-xs font-mono uppercase tracking-wider text-[#757066]">
-              Group Bill Ledger
+              Group Bill Split
             </span>
           </div>
           <nav className="flex items-center gap-3" aria-label="Primary">

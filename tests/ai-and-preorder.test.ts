@@ -165,6 +165,84 @@ you and vabya are same`;
     expect(addedPeople).not.toContain('Vabya'); // Vabya is "You"
     expect(addedPeople.filter((n) => n.toLowerCase().startsWith('ashir'))).toHaveLength(1);
   });
+
+  it('parses slash-delimited lines, inline weights, everyone except, and off-receipt items with slash cleanly', () => {
+    const receiptItems: Item[] = [
+      { id: 'i1', session_id: 's1', receipt_id: 'r2', name: 'Packing Water Bottle', qty: 2, unit_price_paise: 2000, line_total_paise: 4000, tags: [], tags_source: 'user', source: 'receipt' },
+      { id: 'i2', session_id: 's1', receipt_id: 'r2', name: 'Dragon Chicken', qty: 1, unit_price_paise: 32000, line_total_paise: 32000, tags: [], tags_source: 'user', source: 'receipt' },
+      { id: 'i3', session_id: 's1', receipt_id: 'r2', name: 'Chicken Lazeez Kabab', qty: 1, unit_price_paise: 36000, line_total_paise: 36000, tags: [], tags_source: 'user', source: 'receipt' },
+      { id: 'i4', session_id: 's1', receipt_id: 'r2', name: 'HOT & SOUR SOUP', qty: 1, unit_price_paise: 17560, line_total_paise: 17560, tags: [], tags_source: 'user', source: 'receipt' },
+      { id: 'i5', session_id: 's1', receipt_id: 'r2', name: 'Masala Kulcha', qty: 2, unit_price_paise: 8900, line_total_paise: 17800, tags: [], tags_source: 'user', source: 'receipt' },
+      { id: 'i6', session_id: 's1', receipt_id: 'r2', name: 'Garlic Butter Naan', qty: 8, unit_price_paise: 7000, line_total_paise: 56000, tags: [], tags_source: 'user', source: 'receipt' },
+      { id: 'i7', session_id: 's1', receipt_id: 'r2', name: 'Banjara Chicken', qty: 1, unit_price_paise: 38000, line_total_paise: 38000, tags: [], tags_source: 'user', source: 'receipt' },
+      { id: 'i8', session_id: 's1', receipt_id: 'r2', name: 'Lasagna', qty: 1, unit_price_paise: 35000, line_total_paise: 35000, tags: [], tags_source: 'user', source: 'receipt' },
+      { id: 'i9', session_id: 's1', receipt_id: 'r2', name: 'Chicken Lotpot', qty: 1, unit_price_paise: 42900, line_total_paise: 42900, tags: [], tags_source: 'user', source: 'receipt' },
+      { id: 'i10', session_id: 's1', receipt_id: 'r2', name: 'Grilled Chicken', qty: 1, unit_price_paise: 42900, line_total_paise: 42900, tags: [], tags_source: 'user', source: 'receipt' },
+      { id: 'i11', session_id: 's1', receipt_id: 'r2', name: 'Fresh Lime Soda', qty: 1, unit_price_paise: 9000, line_total_paise: 9000, tags: [], tags_source: 'user', source: 'receipt' },
+      { id: 'i12', session_id: 's1', receipt_id: 'r2', name: 'Rasmalai', qty: 3, unit_price_paise: 8000, line_total_paise: 24000, tags: [], tags_source: 'user', source: 'receipt' },
+    ];
+
+    const customSnapshot: SessionSnapshot = {
+      ...snapshot,
+      items: receiptItems,
+      participants: [],
+    };
+
+    const rawInput = `Packing Water Bottle / all
+Dragon Chicken / everyone except Rajalaxmi
+Chicken Lazeez Kabab / Vabya Srujal Kritesh
+hot and sour soup / rajalaxmi sarenya
+Masala Kulcha / Rajalaxmi 1, Sarenya 0.5, Susovan 0.5
+Garlic Butter Naan / Vabya 2, Kritesh 2, Srujal 1, Siddha 1, Susovan 1, Piyush 1
+Banjara chicken / Vabya Siddha Piyush Srujal Kritesh Susovan
+Lasagna / Rajalaxmi Sarenya vabya
+Chicken Lotpot / Siddha
+Grilled Chicken / Piyush Susovan
+lime soda / Sarenya
+Rasmalai / Rajalaxmi 1, Srujal 1, Piyush 1
++ Ice cream 150/- / Rajalaxmi Sarenya Kritesh`;
+
+    const ops = heuristicParseInstruction(rawInput, receiptItems, []);
+    const preview = resolveOpsToPreview(ops, customSnapshot);
+
+    expect(preview.filter((p) => p.status === 'clarify')).toHaveLength(0);
+
+    const addedPeople = preview
+      .filter((p) => p.action?.type === 'add_person')
+      .map((p) => (p.action as { name: string }).name);
+    expect(addedPeople).toHaveLength(8);
+    for (const dishWord of ['Hot', 'Sour', 'Soup', 'Banjara', 'Chicken', 'Lime', 'Soda', 'Ice', 'Cream']) {
+      expect(addedPeople).not.toContain(dishWord);
+    }
+
+    const assignActions = preview
+      .filter((p) => p.action?.type === 'assign')
+      .map((p) => p.action as Extract<NonNullable<typeof p.action>, { type: 'assign' }>);
+    expect(assignActions).toHaveLength(12);
+
+    const water = assignActions.find((a) => a.itemName === 'Packing Water Bottle');
+    expect(water?.participantNames).toHaveLength(8);
+
+    const dragon = assignActions.find((a) => a.itemName === 'Dragon Chicken');
+    expect(dragon?.participantNames).toHaveLength(7);
+    expect(dragon?.participantNames).not.toContain('Rajalaxmi');
+
+    const kulcha = assignActions.find((a) => a.itemName === 'Masala Kulcha');
+    expect(kulcha?.participantNames).toEqual(['Rajalaxmi', 'Sarenya', 'Susovan']);
+    expect(kulcha?.weights).toEqual([1, 0.5, 0.5]);
+
+    const naan = assignActions.find((a) => a.itemName === 'Garlic Butter Naan');
+    expect(naan?.participantNames).toEqual(['Vabya', 'Kritesh', 'Srujal', 'Siddha', 'Susovan', 'Piyush']);
+    expect(naan?.weights).toEqual([2, 2, 1, 1, 1, 1]);
+
+    const extraIceCream = preview.find((p) => p.action?.type === 'add_item')?.action;
+    expect(extraIceCream?.type).toBe('add_item');
+    if (extraIceCream?.type === 'add_item') {
+      expect(extraIceCream.name).toBe('Ice cream');
+      expect(extraIceCream.amountPaise).toBe(15000);
+      expect(extraIceCream.participantNames).toEqual(['Rajalaxmi', 'Sarenya', 'Kritesh']);
+    }
+  });
 });
 
 describe('Pre-order matcher', () => {

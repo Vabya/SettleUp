@@ -655,7 +655,7 @@ export function PeopleRulesSettlePanel({
         <div className="flex items-center justify-between gap-2">
           <div>
             <h3 className="text-xs font-mono uppercase tracking-wider text-[#A8A296]">
-              Settlement Ledger
+              Bill Split
             </h3>
             <div className="font-display text-xl font-bold text-[#F3EFE6] tabular-nums mt-0.5">
               {formatPaise(split.grandTotalPaise, session.currency)}

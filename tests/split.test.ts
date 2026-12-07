@@ -23,7 +23,7 @@ function makeSession(overrides: Partial<PublicSession> = {}): PublicSession {
     discount_mode: 'proportional',
     round_up_display: false,
     round_off_mode: 'payer',
-    exclude_off_receipt_from_tax: false,
+    exclude_off_receipt_from_tax: true,
     audit_overridden: false,
     status: 'open',
     payer_participant_id: 'p1',
@@ -417,5 +417,47 @@ describe('auditReceipt', () => {
   it('formats paise cleanly', () => {
     expect(formatPaise(rupeesToPaise(610))).toBe('₹610');
     expect(formatPaise(12345)).toBe('₹123.45');
+  });
+
+  it('excludes off-receipt items from both tax and discounts by default, while keeping receipt audit ok when manual charges are added', () => {
+    const session = makeSession(); // exclude_off_receipt_from_tax defaults to true
+    expect(session.exclude_off_receipt_from_tax).toBe(true);
+
+    const participants = [
+      makeParticipant('p1', 'ReceiptOnly'),
+      makeParticipant('p2', 'HasIceCream'),
+    ];
+    const items: Item[] = [
+      { id: 'i1', session_id: 's1', receipt_id: 'r1', name: 'Curry', qty: 1, unit_price_paise: 100000, line_total_paise: 100000, tags: [], tags_source: 'ai', source: 'receipt' },
+      { id: 'i2', session_id: 's1', receipt_id: null, name: 'Ice cream', qty: 1, unit_price_paise: 20000, line_total_paise: 20000, tags: [], tags_source: 'user', source: 'manual' },
+    ];
+    const charges: Charge[] = [
+      { id: 'c1', session_id: 's1', receipt_id: 'r1', kind: 'tax', label: 'GST 5%', amount_paise: 5000, mode: null },
+      { id: 'c2', session_id: 's1', receipt_id: 'r1', kind: 'discount', label: 'Discount 10%', amount_paise: -10000, mode: null },
+      { id: 'c3', session_id: 's1', receipt_id: null, kind: 'tip', label: 'Auto', amount_paise: 16000, mode: 'equal' },
+    ];
+    const claims: Claim[] = [
+      { item_id: 'i1', participant_id: 'p1', weight: 1, origin: 'manual' },
+      { item_id: 'i1', participant_id: 'p2', weight: 1, origin: 'manual' },
+      { item_id: 'i2', participant_id: 'p2', weight: 1, origin: 'manual' },
+    ];
+
+    const split = computeSplit({ session, participants, items, charges, claims, rules: [] });
+    // Curry ₹1000 split 500/500 -> GST ₹50 split 25/25, Discount -₹100 split -50/-50 (Ice cream excluded from BOTH)
+    // Auto tip ₹160 equal -> 80/80
+    // p1 = 500 + 25 - 50 + 80 = 555.00
+    // p2 = 500 + 200 + 25 - 50 + 80 = 755.00
+    expect(split.byParticipantId['p1'].totalPaise).toBe(55500);
+    expect(split.byParticipantId['p2'].totalPaise).toBe(75500);
+
+    // Receipt audit only sums items & charges with receipt_id === 'r1' (ignores off-receipt Ice cream and Auto tip)
+    const receiptItems = items.filter((i) => i.receipt_id === 'r1');
+    const receiptCharges = charges.filter((c) => c.receipt_id === 'r1');
+    const audit = auditReceipt(
+      { id: 'r1', printed_subtotal_paise: 100000, printed_total_paise: 95000 },
+      receiptItems,
+      receiptCharges
+    );
+    expect(audit.status).toBe('ok');
   });
 });

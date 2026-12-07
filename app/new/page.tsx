@@ -228,7 +228,7 @@ function NewSessionContent() {
             discount_mode: 'proportional',
             round_up_display: false,
             round_off_mode: 'payer',
-            exclude_off_receipt_from_tax: false,
+            exclude_off_receipt_from_tax: true,
             audit_overridden: false,
             status: mode === 'preorder' ? 'preorder' : 'open',
             payer_participant_id: hostPid,
@@ -543,7 +543,7 @@ function NewSessionContent() {
 
               {extractStatus === 'ready' && (
                 <div className="p-2.5 rounded bg-[#14261B] border border-[#234730] text-xs font-mono text-[#4ADE80]">
-                  Receipt read complete ({extractedItemsCount} items extracted). Ready to open ledger.
+                  Receipt read complete ({extractedItemsCount} items extracted). Ready to open bill split.
                 </div>
               )}
 
@@ -611,7 +611,7 @@ function NewSessionContent() {
               <p className="text-xs text-[#A8A296] mt-1">
                 {mode === 'preorder'
                   ? 'Share the room link while seated. Friends log dishes before the bill arrives.'
-                  : 'Optional. You can add or rename people anytime inside the ledger.'}
+                  : 'Optional. You can add or rename people anytime inside the bill split.'}
               </p>
             </div>
 
@@ -668,7 +668,7 @@ function NewSessionContent() {
                   rows={2}
                   value={friendsText}
                   onChange={(e) => setFriendsText(e.target.value)}
-                  placeholder="Friend 1, Friend 2"
+                  placeholder="Add friends sharing this bill, separated by commas (e.g. Rahul, Priya)"
                   className="w-full px-3 py-2.5 rounded bg-[#10100F] border border-[#2E2C27] text-sm text-[#F3EFE6] placeholder:text-[#757066] focus:outline-none focus:border-[#D97706]"
                 />
               </div>
@@ -688,14 +688,14 @@ function NewSessionContent() {
               {submitting
                 ? extractStatus === 'reading'
                   ? 'Finishing receipt read...'
-                  : 'Opening ledger...'
+                  : 'Opening bill split...'
                 : mode === 'preorder'
                   ? 'Open Pre-order Room'
                   : extractStatus === 'ready'
-                    ? `Open Bill Ledger (${extractedItemsCount} items ready)`
+                    ? `Open Bill Split (${extractedItemsCount} items ready)`
                     : images.length > 0 && !isOnline
                       ? 'Queue Photo Offline and Continue'
-                      : 'Open Bill Ledger'}
+                      : 'Open Bill Split'}
             </button>
           </div>
         </form>

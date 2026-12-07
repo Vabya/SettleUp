@@ -53,6 +53,11 @@ export const OpSchema = z.discriminatedUnion('op', [
     item: z.string().min(1),
   }),
   z.object({
+    op: z.literal('assign_except'),
+    item: z.string().min(1),
+    excluded: z.array(z.string().min(1)).min(1),
+  }),
+  z.object({
     op: z.literal('assign_rest'),
     people: z.union([z.array(z.string().min(1)), z.literal('all')]).default('all'),
   }),
@@ -61,6 +66,7 @@ export const OpSchema = z.discriminatedUnion('op', [
     name: z.string().min(1),
     amount: z.number().positive(),
     people: z.union([z.array(z.string().min(1)), z.literal('all')]),
+    weights: z.array(z.number().positive()).optional(),
     tags: z.array(z.string()).optional(),
   }),
   z.object({

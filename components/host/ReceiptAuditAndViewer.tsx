@@ -37,6 +37,7 @@ export function ReceiptAuditAndViewer({
   const [chargeKind, setChargeKind] = useState<ChargeKind>('tip');
   const [chargeLabel, setChargeLabel] = useState('');
   const [chargeRupees, setChargeRupees] = useState('');
+  const [chargeReceiptId, setChargeReceiptId] = useState<string | null>(null);
   const [tipPercentInput, setTipPercentInput] = useState('');
 
   const fileRef = useRef<HTMLInputElement>(null);
@@ -86,13 +87,14 @@ export function ReceiptAuditAndViewer({
         : rupeesToPaise(num);
     await onHostAction({
       action: 'add_charge',
-      receiptId: activeReceipt?.id ?? null,
+      receiptId: chargeReceiptId,
       kind: chargeKind,
       label: chargeLabel.trim() || chargeKind.toUpperCase(),
       amountPaise: paise,
     });
     setChargeLabel('');
     setChargeRupees('');
+    setChargeReceiptId(null);
     setShowAddCharge(false);
   }
 
@@ -160,6 +162,7 @@ export function ReceiptAuditAndViewer({
                     setChargeKind('tax');
                     setChargeLabel('Missing receipt charge');
                     setChargeRupees((audit.deltaPaise! / 100).toFixed(2));
+                    setChargeReceiptId(receipt.id);
                     setShowAddCharge(true);
                   }}
                   className="px-2.5 py-1 rounded bg-[#D97706] text-[#141413] text-xs font-bold cursor-pointer"
@@ -321,7 +324,10 @@ export function ReceiptAuditAndViewer({
           </h3>
           <button
             type="button"
-            onClick={() => setShowAddCharge((s) => !s)}
+            onClick={() => {
+              setChargeReceiptId(null);
+              setShowAddCharge((s) => !s);
+            }}
             className="text-xs font-semibold text-[#D97706] hover:text-[#E58A17] cursor-pointer"
           >
             + Add charge
@@ -424,6 +430,11 @@ export function ReceiptAuditAndViewer({
                   <span className="ml-2 text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-[#10100F] border border-[#2E2C27] text-[#A8A296]">
                     {c.kind}
                   </span>
+                  {c.receipt_id === null && receipts.length > 0 && (
+                    <span className="ml-1.5 text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-[#10100F] border border-[#2E2C27] text-[#757066]">
+                      off receipt
+                    </span>
+                  )}
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <span
@@ -484,27 +495,49 @@ export function ReceiptAuditAndViewer({
                 className="px-2 py-1.5 rounded border border-[#2E2C27] text-xs font-mono bg-[#1C1B19] text-[#F3EFE6]"
               />
             </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setShowAddCharge(false)}
-                className="px-2.5 py-1 text-xs text-[#A8A296] cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="px-3 py-1 rounded bg-[#D97706] text-[#141413] text-xs font-bold cursor-pointer"
-              >
-                Save Charge
-              </button>
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              {receipts.length > 0 ? (
+                <label className="flex items-center gap-1.5 text-[11px] text-[#A8A296] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={chargeReceiptId !== null}
+                    onChange={(e) =>
+                      setChargeReceiptId(
+                        e.target.checked ? activeReceipt?.id ?? null : null
+                      )
+                    }
+                    className="accent-[#D97706]"
+                  />
+                  <span>Part of printed receipt (include in audit)</span>
+                </label>
+              ) : (
+                <span />
+              )}
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChargeReceiptId(null);
+                    setShowAddCharge(false);
+                  }}
+                  className="px-2.5 py-1 text-xs text-[#A8A296] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-3 py-1 rounded bg-[#D97706] text-[#141413] text-xs font-bold cursor-pointer"
+                >
+                  Save Charge
+                </button>
+              </div>
             </div>
           </form>
         )}
 
         <div className="pt-2 border-t border-[#2E2C27] space-y-2 text-xs text-[#A8A296]">
           <label className="flex items-center justify-between cursor-pointer">
-            <span>Exclude off-receipt items from tax</span>
+            <span>Exclude off-receipt items from tax &amp; discounts</span>
             <input
               type="checkbox"
               checked={session.exclude_off_receipt_from_tax}

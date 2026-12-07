@@ -65,11 +65,18 @@ export function tokenSetSimilarity(a: string, b: string): number {
   if (na === nb) return 1;
 
   // Handle "plain X" matching bare "X" (e.g. "plain maggie" -> "maggi")
+  // and ignore connector "and" (e.g. "hot and sour soup" -> "HOT & SOUR SOUP")
   const taRaw = na.split(' ').filter(Boolean);
   const tbRaw = nb.split(' ').filter(Boolean);
   const queryHasPlain = taRaw.includes('plain') && !tbRaw.includes('plain');
-  const ta = queryHasPlain ? taRaw.filter((t) => t !== 'plain') : taRaw;
-  const tb = tbRaw;
+  const stripConnectors = (arr: string[]) => {
+    const filtered = arr.filter((t) => t !== 'and');
+    return filtered.length > 0 ? filtered : arr;
+  };
+  const ta = stripConnectors(
+    queryHasPlain ? taRaw.filter((t) => t !== 'plain') : taRaw
+  );
+  const tb = stripConnectors(tbRaw);
 
   if (ta.length === 0 || tb.length === 0) return 0;
 
@@ -175,6 +182,11 @@ export function fuzzyMatchPerson(
   return { candidates: scored };
 }
 
+export type OrderedPersonTarget = {
+  id?: string;
+  name: string;
+};
+
 export type ResolvedActionPayload =
   | {
       type: 'assign';
@@ -183,6 +195,7 @@ export type ResolvedActionPayload =
       participantIds: string[];
       participantNames: string[];
       newParticipantNames?: string[];
+      orderedPeople?: OrderedPersonTarget[];
       weights: number[];
       replaceExisting?: boolean;
     }
@@ -200,6 +213,8 @@ export type ResolvedActionPayload =
       participantIds: string[];
       participantNames: string[];
       newParticipantNames?: string[];
+      orderedPeople?: OrderedPersonTarget[];
+      weights?: number[];
       tags: string[];
     }
   | {
@@ -280,33 +295,51 @@ export function resolveOpsToPreview(
   const queuedNewNames = new Set<string>();
 
   // Apply set_alias ops first so subsequent assign/add_item ops resolve to the aliased person
-  const orderedOps = [
-    ...ops.filter((o) => o.op === 'set_alias'),
-    ...ops.filter((o) => o.op !== 'set_alias'),
-  ];
+  const aliasOps = ops.filter((o) => o.op === 'set_alias');
+  const otherOps = ops.filter((o) => o.op !== 'set_alias');
 
-  function resolveOrQueuePeople(rawNames: string[]): {
+  function resolveOrQueuePeople(
+    rawNames: string[],
+    rawWeights?: number[]
+  ): {
     existingIds: string[];
     newNames: string[];
     allDisplayNames: string[];
+    orderedPeople: OrderedPersonTarget[];
+    weights: number[];
   } {
     const existingIds: string[] = [];
     const newNames: string[] = [];
     const allDisplayNames: string[] = [];
+    const orderedPeople: OrderedPersonTarget[] = [];
+    const weights: number[] = [];
+    const seenKeyToIndex = new Map<string, number>();
 
-    for (const raw of rawNames) {
-      const clean = titleCase(raw);
+    for (let i = 0; i < rawNames.length; i++) {
+      const clean = titleCase(rawNames[i]);
       if (!clean) continue;
+      const w =
+        rawWeights && rawWeights.length === rawNames.length && rawWeights[i] > 0
+          ? rawWeights[i]
+          : 1;
       const match = fuzzyMatchPerson(clean, virtualParticipants);
       if (match.exact) {
-        if (!existingIds.includes(match.exact.id) && !match.exact.id.startsWith('virtual:')) {
-          existingIds.push(match.exact.id);
-        } else if (match.exact.id.startsWith('virtual:')) {
+        const key = match.exact.id;
+        const existingIdx = seenKeyToIndex.get(key);
+        if (existingIdx !== undefined) {
+          weights[existingIdx] += w;
+          continue;
+        }
+        seenKeyToIndex.set(key, orderedPeople.length);
+        if (match.exact.id.startsWith('virtual:')) {
           if (!newNames.includes(match.exact.name)) newNames.push(match.exact.name);
+          orderedPeople.push({ name: match.exact.name });
+        } else {
+          if (!existingIds.includes(match.exact.id)) existingIds.push(match.exact.id);
+          orderedPeople.push({ id: match.exact.id, name: match.exact.name });
         }
-        if (!allDisplayNames.includes(match.exact.name)) {
-          allDisplayNames.push(match.exact.name);
-        }
+        allDisplayNames.push(match.exact.name);
+        weights.push(w);
       } else {
         if (!queuedNewNames.has(clean.toLowerCase())) {
           queuedNewNames.add(clean.toLowerCase());
@@ -323,55 +356,76 @@ export function resolveOpsToPreview(
             stats_opt_out: false,
           });
         }
+        const key = `virtual:${clean}`;
+        const existingIdx = seenKeyToIndex.get(key);
+        if (existingIdx !== undefined) {
+          weights[existingIdx] += w;
+          continue;
+        }
+        seenKeyToIndex.set(key, orderedPeople.length);
         if (!newNames.includes(clean)) newNames.push(clean);
-        if (!allDisplayNames.includes(clean)) allDisplayNames.push(clean);
+        allDisplayNames.push(clean);
+        orderedPeople.push({ name: clean });
+        weights.push(w);
       }
     }
 
-    return { existingIds, newNames, allDisplayNames };
+    return { existingIds, newNames, allDisplayNames, orderedPeople, weights };
   }
 
-  for (const op of orderedOps) {
-    if (op.op === 'set_alias') {
-      const targetMatch = fuzzyMatchPerson(op.target, virtualParticipants);
-      const aliasMatch = fuzzyMatchPerson(op.alias, virtualParticipants);
-      const targetP = targetMatch.exact ?? aliasMatch.exact;
-      const aliasName = titleCase(
-        targetMatch.exact ? op.alias : op.target
-      );
-      if (targetP && !targetP.id.startsWith('virtual:')) {
-        const renameToAlias = targetP.name.toLowerCase() === 'you';
-        if (renameToAlias) {
-          targetP.aliases = [...targetP.aliases, targetP.name];
-          targetP.name = aliasName;
-        } else {
-          targetP.aliases = [...targetP.aliases, aliasName];
-        }
-        entries.push({
-          id: nextId(),
-          status: 'ready',
-          symbol: '⚑',
-          summary: renameToAlias
-            ? `Rename "You" → "${aliasName}" (same person)`
-            : `Alias: "${aliasName}" = ${targetP.name}`,
-          action: {
-            type: 'set_alias',
-            targetParticipantId: targetP.id,
-            targetName: targetP.name,
-            alias: aliasName,
-            renameToAlias,
-          },
-        });
+  for (const op of aliasOps) {
+    const targetMatch = fuzzyMatchPerson(op.target, virtualParticipants);
+    const aliasMatch = fuzzyMatchPerson(op.alias, virtualParticipants);
+    const targetP = targetMatch.exact ?? aliasMatch.exact;
+    const aliasName = titleCase(targetMatch.exact ? op.alias : op.target);
+    if (targetP && !targetP.id.startsWith('virtual:')) {
+      const renameToAlias = targetP.name.toLowerCase() === 'you';
+      if (renameToAlias) {
+        targetP.aliases = [...targetP.aliases, targetP.name];
+        targetP.name = aliasName;
       } else {
-        entries.push({
-          id: nextId(),
-          status: 'clarify',
-          symbol: '?',
-          summary: `Could not match "${op.target}" or "${op.alias}" to an existing person.`,
-        });
+        targetP.aliases = [...targetP.aliases, aliasName];
       }
-      continue;
+      entries.push({
+        id: nextId(),
+        status: 'ready',
+        symbol: '⚑',
+        summary: renameToAlias
+          ? `Rename "You" → "${aliasName}" (same person)`
+          : `Alias: "${aliasName}" = ${targetP.name}`,
+        action: {
+          type: 'set_alias',
+          targetParticipantId: targetP.id,
+          targetName: targetP.name,
+          alias: aliasName,
+          renameToAlias,
+        },
+      });
+    } else {
+      entries.push({
+        id: nextId(),
+        status: 'clarify',
+        symbol: '?',
+        summary: `Could not match "${op.target}" or "${op.alias}" to an existing person.`,
+      });
     }
+  }
+
+  // Pre-discover all participants referenced anywhere in this batch so
+  // "all" / "everyone except ..." at the top of a paste includes new people from later lines.
+  for (const op of otherOps) {
+    if (op.op === 'add_person') {
+      resolveOrQueuePeople([op.name]);
+    } else if (op.op === 'assign') {
+      resolveOrQueuePeople(op.people);
+    } else if (op.op === 'assign_except') {
+      resolveOrQueuePeople(op.excluded);
+    } else if (op.op === 'add_item' && op.people !== 'all') {
+      resolveOrQueuePeople(op.people);
+    }
+  }
+
+  for (const op of otherOps) {
 
     if (op.op === 'ambiguous') {
       entries.push({
@@ -402,9 +456,9 @@ export function resolveOpsToPreview(
 
       const targetPeople =
         op.people === 'all'
-          ? participants
+          ? virtualParticipants
           : op.people
-              .map((name) => fuzzyMatchPerson(name, participants).exact)
+              .map((name) => fuzzyMatchPerson(name, virtualParticipants).exact)
               .filter((p): p is Participant => Boolean(p));
 
       if (targetPeople.length === 0) {
@@ -416,6 +470,16 @@ export function resolveOpsToPreview(
         });
         continue;
       }
+
+      const existingIds = targetPeople
+        .filter((p) => !p.id.startsWith('virtual:'))
+        .map((p) => p.id);
+      const newNames = targetPeople
+        .filter((p) => p.id.startsWith('virtual:'))
+        .map((p) => p.name);
+      const orderedPeople = targetPeople.map((p) =>
+        p.id.startsWith('virtual:') ? { name: p.name } : { id: p.id, name: p.name }
+      );
 
       for (const item of unassigned) {
         const each = Math.round(item.line_total_paise / targetPeople.length);
@@ -429,8 +493,10 @@ export function resolveOpsToPreview(
             type: 'assign',
             itemId: item.id,
             itemName: item.name,
-            participantIds: targetPeople.map((p) => p.id),
+            participantIds: existingIds,
             participantNames: targetPeople.map((p) => p.name),
+            newParticipantNames: newNames,
+            orderedPeople,
             weights: targetPeople.map(() => 1),
             replaceExisting: true,
           },
@@ -445,7 +511,7 @@ export function resolveOpsToPreview(
         entries.push(buildItemClarify(nextId(), op.item, itemRes.candidates, op));
         continue;
       }
-      if (participants.length === 0) {
+      if (virtualParticipants.length === 0) {
         entries.push({
           id: nextId(),
           status: 'clarify',
@@ -454,22 +520,89 @@ export function resolveOpsToPreview(
         });
         continue;
       }
+      const existingIds = virtualParticipants
+        .filter((p) => !p.id.startsWith('virtual:'))
+        .map((p) => p.id);
+      const newNames = virtualParticipants
+        .filter((p) => p.id.startsWith('virtual:'))
+        .map((p) => p.name);
+      const orderedPeople = virtualParticipants.map((p) =>
+        p.id.startsWith('virtual:') ? { name: p.name } : { id: p.id, name: p.name }
+      );
       const each = Math.round(
-        itemRes.exact.line_total_paise / participants.length
+        itemRes.exact.line_total_paise / virtualParticipants.length
       );
       entries.push({
         id: nextId(),
         status: 'ready',
         symbol: '✓',
-        summary: `${itemRes.exact.name} → Everyone (${participants.length})`,
+        summary: `${itemRes.exact.name} → Everyone (${virtualParticipants.length})`,
         detail: `${formatPaise(each, session.currency)} each`,
         action: {
           type: 'assign',
           itemId: itemRes.exact.id,
           itemName: itemRes.exact.name,
-          participantIds: participants.map((p) => p.id),
-          participantNames: participants.map((p) => p.name),
-          weights: participants.map(() => 1),
+          participantIds: existingIds,
+          participantNames: virtualParticipants.map((p) => p.name),
+          newParticipantNames: newNames,
+          orderedPeople,
+          weights: virtualParticipants.map(() => 1),
+          replaceExisting: true,
+        },
+      });
+      continue;
+    }
+
+    if (op.op === 'assign_except') {
+      const itemRes = fuzzyMatchItem(op.item, items);
+      if (!itemRes.exact) {
+        entries.push(buildItemClarify(nextId(), op.item, itemRes.candidates, op));
+        continue;
+      }
+      const excludedIds = new Set<string>();
+      const excludedNames: string[] = [];
+      for (const rawEx of op.excluded) {
+        const match = fuzzyMatchPerson(rawEx, virtualParticipants);
+        if (match.exact && !excludedIds.has(match.exact.id)) {
+          excludedIds.add(match.exact.id);
+          excludedNames.push(match.exact.name);
+        }
+      }
+      const included = virtualParticipants.filter((p) => !excludedIds.has(p.id));
+      if (included.length === 0) {
+        entries.push({
+          id: nextId(),
+          status: 'clarify',
+          symbol: '?',
+          summary: `No participants left for "${itemRes.exact.name}" after excluding ${excludedNames.join(', ') || op.excluded.join(', ')}.`,
+        });
+        continue;
+      }
+      const existingIds = included
+        .filter((p) => !p.id.startsWith('virtual:'))
+        .map((p) => p.id);
+      const newNames = included
+        .filter((p) => p.id.startsWith('virtual:'))
+        .map((p) => p.name);
+      const orderedPeople = included.map((p) =>
+        p.id.startsWith('virtual:') ? { name: p.name } : { id: p.id, name: p.name }
+      );
+      const each = Math.round(itemRes.exact.line_total_paise / included.length);
+      entries.push({
+        id: nextId(),
+        status: 'ready',
+        symbol: '✓',
+        summary: `${itemRes.exact.name} → Everyone except ${excludedNames.join(', ')} (${included.length})`,
+        detail: `${formatPaise(each, session.currency)} each`,
+        action: {
+          type: 'assign',
+          itemId: itemRes.exact.id,
+          itemName: itemRes.exact.name,
+          participantIds: existingIds,
+          participantNames: included.map((p) => p.name),
+          newParticipantNames: newNames,
+          orderedPeople,
+          weights: included.map(() => 1),
           replaceExisting: true,
         },
       });
@@ -483,25 +616,23 @@ export function resolveOpsToPreview(
         continue;
       }
 
-      const { existingIds, newNames, allDisplayNames } = resolveOrQueuePeople(
-        op.people
-      );
+      const { existingIds, newNames, allDisplayNames, orderedPeople, weights } =
+        resolveOrQueuePeople(op.people, op.weights);
 
-      const totalCount = existingIds.length + newNames.length;
+      const totalCount = orderedPeople.length;
       if (totalCount > 0) {
-        const weights =
-          op.weights && op.weights.length === totalCount
-            ? op.weights
-            : Array.from({ length: totalCount }, () => 1);
         const wSum = weights.reduce((a, b) => a + b, 0);
         const each = Math.round(
           (itemRes.exact.line_total_paise * weights[0]) / wSum
         );
+        const displayWithWeights = allDisplayNames
+          .map((n, i) => (weights[i] !== 1 ? `${n} (${weights[i]})` : n))
+          .join(', ');
         entries.push({
           id: nextId(),
           status: 'ready',
           symbol: '✓',
-          summary: `${itemRes.exact.name} → ${allDisplayNames.join(', ')}`,
+          summary: `${itemRes.exact.name} → ${displayWithWeights}`,
           detail:
             totalCount === 1
               ? formatPaise(itemRes.exact.line_total_paise, session.currency)
@@ -515,6 +646,7 @@ export function resolveOpsToPreview(
             participantIds: existingIds,
             participantNames: allDisplayNames,
             newParticipantNames: newNames,
+            orderedPeople,
             weights,
             replaceExisting: true,
           },
@@ -553,37 +685,57 @@ export function resolveOpsToPreview(
     if (op.op === 'add_item') {
       const amountPaise = rupeesToPaise(op.amount);
       if (op.people === 'all') {
+        const existingIds = virtualParticipants
+          .filter((p) => !p.id.startsWith('virtual:'))
+          .map((p) => p.id);
+        const newNames = virtualParticipants
+          .filter((p) => p.id.startsWith('virtual:'))
+          .map((p) => p.name);
+        const orderedPeople = virtualParticipants.map((p) =>
+          p.id.startsWith('virtual:') ? { name: p.name } : { id: p.id, name: p.name }
+        );
         const each =
-          participants.length > 0
-            ? Math.round(amountPaise / participants.length)
+          virtualParticipants.length > 0
+            ? Math.round(amountPaise / virtualParticipants.length)
             : amountPaise;
         entries.push({
           id: nextId(),
           status: 'ready',
           symbol: '+',
-          summary: `Add ${op.name} ${formatPaise(amountPaise, session.currency)} → Everyone (${participants.length})`,
+          summary: `Add ${op.name} ${formatPaise(amountPaise, session.currency)} → Everyone (${virtualParticipants.length})`,
           detail: `${formatPaise(each, session.currency)} each`,
           action: {
             type: 'add_item',
             name: op.name,
             amountPaise,
-            participantIds: participants.map((p) => p.id),
-            participantNames: participants.map((p) => p.name),
+            participantIds: existingIds,
+            participantNames: virtualParticipants.map((p) => p.name),
+            newParticipantNames: newNames,
+            orderedPeople,
+            weights: virtualParticipants.map(() => 1),
             tags: op.tags ?? [],
           },
         });
       } else {
-        const { existingIds, newNames, allDisplayNames } = resolveOrQueuePeople(
-          op.people
-        );
-        const totalCount = existingIds.length + newNames.length;
-        const each = totalCount > 0 ? Math.round(amountPaise / totalCount) : amountPaise;
+        const { existingIds, newNames, allDisplayNames, orderedPeople, weights } =
+          resolveOrQueuePeople(op.people, op.weights);
+        const totalCount = orderedPeople.length;
+        const wSum = weights.reduce((a, b) => a + b, 0) || 1;
+        const each = totalCount > 0 ? Math.round((amountPaise * weights[0]) / wSum) : amountPaise;
+        const displayWithWeights = allDisplayNames
+          .map((n, i) => (weights[i] !== 1 ? `${n} (${weights[i]})` : n))
+          .join(', ');
         entries.push({
           id: nextId(),
           status: 'ready',
           symbol: '+',
-          summary: `Add ${op.name} ${formatPaise(amountPaise, session.currency)} → ${allDisplayNames.join(', ') || 'Unassigned'}`,
-          detail: totalCount > 1 ? `${formatPaise(each, session.currency)} each` : undefined,
+          summary: `Add ${op.name} ${formatPaise(amountPaise, session.currency)} → ${displayWithWeights || 'Unassigned'}`,
+          detail:
+            totalCount > 1
+              ? weights.every((w) => w === 1)
+                ? `${formatPaise(each, session.currency)} each`
+                : `weights ${weights.join(':')}`
+              : undefined,
           action: {
             type: 'add_item',
             name: op.name,
@@ -591,6 +743,8 @@ export function resolveOpsToPreview(
             participantIds: existingIds,
             participantNames: allDisplayNames,
             newParticipantNames: newNames,
+            orderedPeople,
+            weights,
             tags: op.tags ?? [],
           },
         });

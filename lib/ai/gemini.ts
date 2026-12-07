@@ -184,8 +184,9 @@ NEVER compute totals or arithmetic. Only emit operations grounded in the provide
 Available ops:
 - assign: { op: "assign", item: "<item id or exact name>", people: ["<person id or name>"], weights?: [number] }
 - assign_all: { op: "assign_all", item: "<item id or exact name>" }
+- assign_except: { op: "assign_except", item: "<item id or exact name>", excluded: ["<person id or name>"] }  // use for "everyone except X"
 - assign_rest: { op: "assign_rest", people: "all" | ["<person>"] }  // use for "rest split among all"
-- add_item: { op: "add_item", name: string, amount: number (in rupees), people: "all" | string[], tags?: string[] }
+- add_item: { op: "add_item", name: string, amount: number (in rupees), people: "all" | string[], weights?: number[], tags?: string[] }
 - add_charge: { op: "add_charge", kind: "tax"|"service"|"tip"|"delivery"|"discount"|"roundoff", label?: string, amount: number (rupees, negative for discount) }
 - unassign: { op: "unassign", item: string, people: string[] }
 - set_mode: { op: "set_mode", target: "tax"|"tip"|"discount", mode: "proportional"|"equal" }
@@ -198,12 +199,63 @@ Available ops:
 
 Guidelines:
 - Prefer exact IDs from the provided context when unambiguous.
-- Users often write multi-line blocks: an item name (or "+ item 300/-") on one line and space-separated people names on the next line. Pair them cleanly!
+- Users often write "Item / Person1 Person2", "Item / Person1 1, Person2 0.5", "Item / everyone except Name", or "+ Extra 150/- / Name1 Name2". Always split on "/" (while preserving "/-" in prices and "1/2" in fractions).
+- Users may also write two-line blocks: an item name on one line and space-separated people names on the next line.
 - Handle minor spelling variants (e.g. "maggie" -> "MAGGI", "ashirbad" / "Ashirbaad" -> same person).
 - If a user says "non-drinkers skip alcohol", emit exclude { who: { tag: "non_drinker" }, scope: { tag: "alcohol" } }.
 - If a user says "Amit and Riya don't drink", emit set_tag for each with tag="non_drinker", value=true AND an exclude rule if none exists yet.
 - If a user says "Riya's birthday, rest split her share", emit treat { beneficiaries: ["<Riya id>"], coverers: "everyone_else", scope: "all", split: "equal" }.
-- If a user says "Amrit had 2 of the 3 momos and Sarenya had 1", emit assign with weights: [2, 1].`;
+- If a user says "Amrit had 2 of the 3 momos and Sarenya had 1" or "Rajalaxmi 1, Sarenya 0.5, Susovan 0.5", emit assign with exact weights.`;
+
+function normalizeGeminiPayload(raw: unknown): { ops: unknown[] } {
+  const arr = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === 'object' && Array.isArray((raw as { ops?: unknown[] }).ops)
+      ? (raw as { ops: unknown[] }).ops
+      : [];
+
+  const normalized = arr
+    .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'))
+    .map((entry) => {
+      const copy: Record<string, unknown> = { ...entry };
+
+      if (typeof copy.amount === 'string') {
+        const num = Number(copy.amount.replace(/[^0-9.-]/g, ''));
+        if (Number.isFinite(num)) copy.amount = num;
+      }
+
+      if (copy.op === 'assign' && copy.people === 'all' && typeof copy.item === 'string') {
+        return { op: 'assign_all', item: copy.item };
+      }
+
+      if (typeof copy.people === 'string' && copy.people !== 'all') {
+        copy.people = copy.people
+          .split(/[,&]+|\band\b/i)
+          .map((s) => s.trim())
+          .filter(Boolean);
+      }
+
+      if (typeof copy.excluded === 'string') {
+        copy.excluded = copy.excluded
+          .split(/[,&]+|\band\b/i)
+          .map((s) => s.trim())
+          .filter(Boolean);
+      }
+
+      if (Array.isArray(copy.weights)) {
+        const nums = copy.weights.map((w) => Number(w)).filter((n) => Number.isFinite(n) && n > 0);
+        if (Array.isArray(copy.people) && nums.length === copy.people.length) {
+          copy.weights = nums;
+        } else {
+          delete copy.weights;
+        }
+      }
+
+      return copy;
+    });
+
+  return { ops: normalized };
+}
 
 export async function parseInstructionToOps(input: {
   instruction: string;
@@ -261,9 +313,11 @@ export async function parseInstructionToOps(input: {
     });
 
     const parsed = JSON.parse(response.text ?? '{}');
-    const validated = ParseOpsResponseSchema.parse(parsed);
+    const normalized = normalizeGeminiPayload(parsed);
+    const validated = ParseOpsResponseSchema.parse(normalized);
     return { ops: validated.ops, mode: 'gemini' };
-  } catch {
+  } catch (err) {
+    console.warn('[parseInstructionToOps] Gemini fallback to heuristic:', err instanceof Error ? err.message : err);
     // Graceful fallback to deterministic heuristic parser
     return {
       ops: heuristicParseInstruction(
@@ -327,21 +381,95 @@ export function heuristicParseInstruction(
     return null;
   }
 
+  const SPLIT_SEP_REGEX = /(?<!\d)\/(?!-|\d)|->|:/;
+
   function isDirectiveLine(line: string): boolean {
     const lower = line.toLowerCase();
     return (
+      SPLIT_SEP_REGEX.test(line) ||
+      /^\s*\+/.test(line) ||
+      /\/-/.test(line) ||
       /(rest|remaining|unassigned).*(all|everyone)/.test(lower) ||
       /\b(tax|gst|tip|service|discount)\b.*\b(equal|equally|proportional|proportionally)\b/.test(lower) ||
       /(don'?t drink|doesn'?t drink|non[- ]?drinker|vegetarian|veg only)/.test(lower) ||
       /\b(are same|are the same|is same|same person)\b/.test(lower) ||
-      /(is free|birthday|cover |treating|on me)/.test(lower) ||
-      /->|:/.test(line)
+      /(is free|birthday|cover |treating|on me)/.test(lower)
     );
   }
 
-  function parsePeopleList(line: string): string[] {
+  function parseWeightToken(tok: string): number | null {
+    const frac = tok.match(/^(\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)$/);
+    if (frac) {
+      const den = Number(frac[2]);
+      return den > 0 ? Number(frac[1]) / den : null;
+    }
+    if (/^\d+(?:\.\d+)?$/.test(tok)) {
+      const num = Number(tok);
+      return num > 0 ? num : null;
+    }
+    return null;
+  }
+
+  function parsePeopleAndWeights(line: string): {
+    people: string[];
+    weights?: number[];
+  } {
     const trimmed = line.trim();
-    if (!trimmed) return [];
+    if (!trimmed) return { people: [] };
+
+    // Check if inline weights exist (e.g. "Rajalaxmi 1, Sarenya 0.5, Susovan 0.5")
+    const hasWeights = /\b\d+(?:\.\d+)?(?:\/\d+)?\b/.test(trimmed);
+    if (hasWeights) {
+      const tokens = trimmed
+        .replace(/[,&]+/g, ' ')
+        .replace(/\band\b/gi, ' ')
+        .split(/\s+/)
+        .filter(Boolean);
+
+      const pairs: Array<{ name: string; weight: number }> = [];
+      let pendingName: string[] = [];
+
+      for (const tok of tokens) {
+        const w = parseWeightToken(tok);
+        if (w !== null) {
+          if (pendingName.length > 0) {
+            pairs.push({
+              name: canonicalizeName(pendingName.join(' ')),
+              weight: w,
+            });
+            pendingName = [];
+          }
+        } else if (/^[a-zA-Z]+$/.test(tok) && tok.length >= 2) {
+          // If another name token arrives before a weight, flush previous with weight 1
+          if (pendingName.length > 0) {
+            pairs.push({
+              name: canonicalizeName(pendingName.join(' ')),
+              weight: 1,
+            });
+          }
+          pendingName = [tok];
+        }
+      }
+      if (pendingName.length > 0) {
+        pairs.push({
+          name: canonicalizeName(pendingName.join(' ')),
+          weight: 1,
+        });
+      }
+
+      if (pairs.length > 0) {
+        // Merge duplicate names if any
+        const merged = new Map<string, number>();
+        for (const pair of pairs) {
+          merged.set(pair.name, (merged.get(pair.name) ?? 0) + pair.weight);
+        }
+        return {
+          people: Array.from(merged.keys()),
+          weights: Array.from(merged.values()),
+        };
+      }
+    }
+
     const known = findMentionedPeople(trimmed, participants);
     let remaining = trimmed;
     for (const k of known) {
@@ -354,7 +482,11 @@ export function heuristicParseInstruction(
       .filter((t) => t.length >= 2 && /^[a-zA-Z]+$/.test(t));
 
     const combined = [...known, ...extraTokens].map(canonicalizeName);
-    return Array.from(new Set(combined));
+    return { people: Array.from(new Set(combined)) };
+  }
+
+  function parsePeopleList(line: string): string[] {
+    return parsePeopleAndWeights(line).people;
   }
 
   // Split by newlines, keeping single clauses cleanly
@@ -489,7 +621,64 @@ export function heuristicParseInstruction(
       continue;
     }
 
-    // 7. Off-receipt item on current line + people on next line (e.g. "+ red sause pasta 300/-\nVabya ashirbad kritesh")
+    // 7. Strict inline separator: "<item> / <people>" or "<item> -> <people>" or "<item> : <people>"
+    // Runs BEFORE two-line check so lines with "/" are never swallowed by previous items!
+    const sepMatch = clause.match(SPLIT_SEP_REGEX);
+    if (sepMatch && sepMatch.index !== undefined) {
+      const left = clause.slice(0, sepMatch.index).trim();
+      const right = clause.slice(sepMatch.index + sepMatch[0].length).trim();
+
+      if (left && right) {
+        const leftOffReceipt = parseOffReceiptLine(left);
+
+        // "everyone except Name1, Name2"
+        const exceptMatch = right.match(/^(?:everyone|all)\s+except\s+(.+)$/i);
+        if (exceptMatch) {
+          const excluded = parsePeopleList(exceptMatch[1]);
+          if (excluded.length > 0) {
+            ops.push({ op: 'assign_except', item: left, excluded });
+            continue;
+          }
+        }
+
+        if (/^(?:all|everyone)$/i.test(right)) {
+          if (leftOffReceipt) {
+            ops.push({
+              op: 'add_item',
+              name: leftOffReceipt.name,
+              amount: leftOffReceipt.amount,
+              people: 'all',
+            });
+          } else {
+            ops.push({ op: 'assign_all', item: left });
+          }
+          continue;
+        }
+
+        const { people, weights } = parsePeopleAndWeights(right);
+        if (leftOffReceipt) {
+          ops.push({
+            op: 'add_item',
+            name: leftOffReceipt.name,
+            amount: leftOffReceipt.amount,
+            people,
+            ...(weights ? { weights } : {}),
+          });
+          continue;
+        }
+        if (people.length > 0) {
+          ops.push({
+            op: 'assign',
+            item: left,
+            people,
+            ...(weights ? { weights } : {}),
+          });
+          continue;
+        }
+      }
+    }
+
+    // 8. Off-receipt item on current line + people on next line (e.g. "+ red sause pasta 300/-\nVabya ashirbad kritesh")
     const offReceipt = parseOffReceiptLine(clause);
     if (offReceipt) {
       const nextLine = rawLines[i + 1];
@@ -499,14 +688,14 @@ export function heuristicParseInstruction(
         !isDirectiveLine(nextLine) &&
         !fuzzyMatchItem(nextLine, items).exact
       ) {
-        const people = /\b(all|everyone)\b/i.test(nextLine)
-          ? ('all' as const)
-          : parsePeopleList(nextLine);
+        const isAll = /^(?:all|everyone)$/i.test(nextLine.trim());
+        const parsedNext = isAll ? null : parsePeopleAndWeights(nextLine);
         ops.push({
           op: 'add_item',
           name: offReceipt.name,
           amount: offReceipt.amount,
-          people,
+          people: isAll ? 'all' : (parsedNext?.people ?? []),
+          ...(parsedNext?.weights ? { weights: parsedNext.weights } : {}),
         });
         i += 1; // consume people line
         continue;
@@ -520,23 +709,7 @@ export function heuristicParseInstruction(
       continue;
     }
 
-    // 8. Arrow / colon assignment: "<item> -> <people>"
-    const arrowParts = clause.split(/->|:/);
-    if (arrowParts.length === 2) {
-      const left = arrowParts[0].trim();
-      const right = arrowParts[1].trim();
-      if (/\b(all|everyone)\b/i.test(right)) {
-        ops.push({ op: 'assign_all', item: left });
-      } else {
-        const names = parsePeopleList(right);
-        if (names.length > 0) {
-          ops.push({ op: 'assign', item: left, people: names });
-        }
-      }
-      continue;
-    }
-
-    // 9. Two-line block: line i is an item (matches receipt item OR followed by a people line), line i+1 is people
+    // 9. Two-line block: line i is an item, line i+1 is people (guarded against swallowing "/", "+", "/-", directives, or other items)
     const itemFuzzy = fuzzyMatchItem(clause, items);
     const nextLine = rawLines[i + 1];
     const nextLineIsOffReceipt = nextLine ? Boolean(parseOffReceiptLine(nextLine)) : false;
@@ -552,7 +725,7 @@ export function heuristicParseInstruction(
           tokenSetSimilarity(clause, itemFuzzy.exact.name) >
             tokenSetSimilarity(nextLine, nextLineItemMatch.exact.name)))
     ) {
-      if (/\b(all|everyone)\b/i.test(nextLine)) {
+      if (/^(?:all|everyone)$/i.test(nextLine.trim())) {
         ops.push({
           op: 'assign_all',
           item: itemFuzzy.exact ? itemFuzzy.exact.id : clause,
@@ -560,12 +733,13 @@ export function heuristicParseInstruction(
         i += 1;
         continue;
       }
-      const people = parsePeopleList(nextLine);
+      const { people, weights } = parsePeopleAndWeights(nextLine);
       if (people.length > 0 && (itemFuzzy.exact || itemFuzzy.candidates.length > 0)) {
         ops.push({
           op: 'assign',
           item: itemFuzzy.exact ? itemFuzzy.exact.id : clause,
           people,
+          ...(weights ? { weights } : {}),
         });
         i += 1;
         continue;

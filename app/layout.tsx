@@ -3,7 +3,7 @@ import './globals.css';
 import { PwaRegistrar } from '@/components/PwaRegistrar';
 
 export const metadata: Metadata = {
-  title: 'SettleUp: Group Bill Ledger',
+  title: 'SettleUp: Group Bill Split',
   description:
     'Receipt reader and exact integer-paise bill splitter with live claim rooms, pre-order matching, offline capture, and UPI links.',
   manifest: '/manifest.json',

@@ -162,7 +162,7 @@ export async function createSession(input: CreateSessionInput): Promise<{
     discount_mode: 'proportional',
     round_up_display: false,
     round_off_mode: 'payer',
-    exclude_off_receipt_from_tax: false,
+    exclude_off_receipt_from_tax: true,
     audit_overridden: false,
     status: input.status ?? 'open',
     payer_participant_id: payerId,

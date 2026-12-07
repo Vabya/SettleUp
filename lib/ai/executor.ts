@@ -88,10 +88,19 @@ export async function applyResolvedActions(
         previous: prevClaims,
       });
 
-      const resolvedIds = [...act.participantIds];
-      for (const newName of act.newParticipantNames ?? []) {
-        const pid = await ensureParticipantIdByName(newName);
-        if (!resolvedIds.includes(pid)) resolvedIds.push(pid);
+      let resolvedIds: string[];
+      if (act.orderedPeople && act.orderedPeople.length > 0) {
+        resolvedIds = [];
+        for (const target of act.orderedPeople) {
+          const pid = target.id ?? (await ensureParticipantIdByName(target.name));
+          resolvedIds.push(pid);
+        }
+      } else {
+        resolvedIds = [...act.participantIds];
+        for (const newName of act.newParticipantNames ?? []) {
+          const pid = await ensureParticipantIdByName(newName);
+          if (!resolvedIds.includes(pid)) resolvedIds.push(pid);
+        }
       }
 
       if (act.replaceExisting) {
@@ -118,10 +127,19 @@ export async function applyResolvedActions(
         await deleteClaim(act.itemId, pid);
       }
     } else if (act.type === 'add_item') {
-      const resolvedIds = [...act.participantIds];
-      for (const newName of act.newParticipantNames ?? []) {
-        const pid = await ensureParticipantIdByName(newName);
-        if (!resolvedIds.includes(pid)) resolvedIds.push(pid);
+      let resolvedIds: string[];
+      if (act.orderedPeople && act.orderedPeople.length > 0) {
+        resolvedIds = [];
+        for (const target of act.orderedPeople) {
+          const pid = target.id ?? (await ensureParticipantIdByName(target.name));
+          resolvedIds.push(pid);
+        }
+      } else {
+        resolvedIds = [...act.participantIds];
+        for (const newName of act.newParticipantNames ?? []) {
+          const pid = await ensureParticipantIdByName(newName);
+          if (!resolvedIds.includes(pid)) resolvedIds.push(pid);
+        }
       }
 
       const item = await addItem(sessionId, {
@@ -135,11 +153,11 @@ export async function applyResolvedActions(
         source: 'manual',
       });
       inverseSteps.push({ type: 'delete_item', itemId: item.id });
-      for (const pid of resolvedIds) {
+      for (let i = 0; i < resolvedIds.length; i++) {
         await upsertClaim({
           item_id: item.id,
-          participant_id: pid,
-          weight: 1,
+          participant_id: resolvedIds[i],
+          weight: act.weights?.[i] ?? 1,
           origin: source === 'text' ? 'ai' : 'manual',
         });
       }

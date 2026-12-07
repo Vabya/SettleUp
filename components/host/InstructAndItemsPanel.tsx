@@ -38,6 +38,7 @@ export function InstructAndItemsPanel({
   const [parsing, setParsing] = useState(false);
   const [applying, setApplying] = useState(false);
   const [preview, setPreview] = useState<PreviewEntry[]>([]);
+  const [parseMode, setParseMode] = useState<'gemini' | 'heuristic' | null>(null);
   const [parseError, setParseError] = useState<string | null>(null);
 
   const [showAddItem, setShowAddItem] = useState(false);
@@ -91,6 +92,7 @@ export function InstructAndItemsPanel({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Parse failed');
       setPreview(data.preview || []);
+      setParseMode(data.mode === 'gemini' || data.mode === 'heuristic' ? data.mode : null);
     } catch (err) {
       setParseError(err instanceof Error ? err.message : 'Could not parse');
     } finally {
@@ -122,6 +124,7 @@ export function InstructAndItemsPanel({
       if (!res.ok) throw new Error(data.error || 'Apply failed');
       if (data.snapshot) onSnapshotChange(data.snapshot);
       setPreview([]);
+      setParseMode(null);
       setInstruction('');
     } catch (err) {
       setParseError(err instanceof Error ? err.message : 'Apply failed');
@@ -372,12 +375,22 @@ export function InstructAndItemsPanel({
           )}
         </div>
 
+        <div className="text-[11px] font-mono text-[#757066] leading-relaxed overflow-x-auto whitespace-nowrap">
+          <span className="text-[#A8A296]">Item / Name1 Name2</span>
+          {' · '}
+          <span className="text-[#A8A296]">Item / Name1 1, Name2 0.5</span>
+          {' · '}
+          <span className="text-[#A8A296]">Item / everyone except Name</span>
+          {' · '}
+          <span className="text-[#A8A296]">+ Extra Item 150/- / Name1 Name2</span>
+        </div>
+
         <form onSubmit={handleParse} className="space-y-2.5">
           <textarea
-            rows={3}
+            rows={4}
             value={instruction}
             onChange={(e) => setInstruction(e.target.value)}
-            placeholder="Paste item/person blocks or write instructions (e.g. Cheese omelette / Rahul Priya, + pasta 300/- / Rahul Aman)"
+            placeholder={'Cheese omelette / Rahul Priya\nMasala kulcha / Rahul 1, Priya 0.5\nDragon chicken / everyone except Priya\n+ Ice cream 150/- / Rahul Priya'}
             className="w-full px-3 py-2.5 rounded bg-[#10100F] border border-[#2E2C27] text-sm text-[#F3EFE6] placeholder:text-[#757066] focus:outline-none focus:border-[#D97706]"
           />
           <div className="flex items-center justify-between gap-2">
@@ -409,8 +422,21 @@ export function InstructAndItemsPanel({
 
         {preview.length > 0 && (
           <div className="rounded border border-[#2E2C27] bg-[#10100F] p-3 space-y-2">
-            <div className="text-[11px] font-mono uppercase tracking-wider text-[#A8A296]">
-              Diff Preview (Unapplied)
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[11px] font-mono uppercase tracking-wider text-[#A8A296]">
+                Diff Preview (Unapplied)
+              </div>
+              {parseMode && (
+                <span
+                  className={`px-1.5 py-0.5 rounded border text-[10px] font-mono uppercase tracking-wider ${
+                    parseMode === 'gemini'
+                      ? 'border-[#4F3D17] bg-[#261F10] text-[#FBBF24]'
+                      : 'border-[#2E2C27] bg-[#1C1B19] text-[#A8A296]'
+                  }`}
+                >
+                  {parseMode === 'gemini' ? 'Gemini AI' : 'Local Parser'}
+                </span>
+              )}
             </div>
             <div className="space-y-1.5 max-h-80 overflow-y-auto">
               {preview.map((entry) => (

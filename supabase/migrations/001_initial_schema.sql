@@ -14,7 +14,7 @@ create table if not exists sessions (
   discount_mode text not null default 'proportional' check (discount_mode in ('proportional', 'equal')),
   round_up_display boolean not null default false,
   round_off_mode text not null default 'payer' check (round_off_mode in ('payer', 'spread')),
-  exclude_off_receipt_from_tax boolean not null default false,
+  exclude_off_receipt_from_tax boolean not null default true,
   audit_overridden boolean not null default false,
   status text not null default 'open' check (status in ('preorder', 'open', 'locked', 'settled')),
   payer_participant_id uuid,
