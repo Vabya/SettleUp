@@ -2,94 +2,19 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { ArrowRightMark, CameraMark, TrashMark } from '@/components/Marks';
 import {
   listHostSessionsMeta,
   removeHostSessionMeta,
-  saveHostSessionMeta,
   type StoredHostSession,
 } from '@/lib/client/sessionStore';
 
 export default function HomePage() {
-  const router = useRouter();
   const [recent, setRecent] = useState<StoredHostSession[]>([]);
-  const [creatingSample, setCreatingSample] = useState(false);
 
   useEffect(() => {
     setRecent(listHostSessionsMeta());
   }, []);
-
-  async function handleLaunchSample() {
-    setCreatingSample(true);
-    try {
-      const res = await fetch('/api/sessions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: 'Hotel Inn Lunch (Sample)',
-          status: 'open',
-          hostName: 'Rahul',
-          upiId: 'rahul@upi',
-          participantNames: ['Priya', 'Aman', 'Neha', 'Rohan', 'Kiran'],
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to create sample');
-
-      const { snapshot, hostToken } = data;
-      const sid = snapshot.session.id;
-
-      const sampleItems = [
-        { name: 'Cheese Corn Omelette', qty: 1, unitPricePaise: 18000, lineTotalPaise: 18000, tags: ['non_veg', 'starter'] },
-        { name: 'Paneer Tikka Masala', qty: 1, unitPricePaise: 32000, lineTotalPaise: 32000, tags: ['veg', 'main'] },
-        { name: 'Butter Garlic Naan', qty: 4, unitPricePaise: 6000, lineTotalPaise: 24000, tags: ['veg', 'main'] },
-        { name: 'Kingfisher Ultra Pint', qty: 2, unitPricePaise: 22000, lineTotalPaise: 44000, tags: ['alcohol', 'beverage'] },
-        { name: 'Masala Chai', qty: 2, unitPricePaise: 5000, lineTotalPaise: 10000, tags: ['beverage'] },
-      ];
-      for (const item of sampleItems) {
-        await fetch(`/api/sessions/${sid}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', 'x-host-token': hostToken },
-          body: JSON.stringify({ action: 'add_item', ...item }),
-        });
-      }
-      await fetch(`/api/sessions/${sid}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', 'x-host-token': hostToken },
-        body: JSON.stringify({
-          action: 'add_charge',
-          kind: 'tax',
-          label: 'GST 5%',
-          amountPaise: 6400,
-        }),
-      });
-      await fetch(`/api/sessions/${sid}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', 'x-host-token': hostToken },
-        body: JSON.stringify({
-          action: 'add_charge',
-          kind: 'service',
-          label: 'Service Charge 5%',
-          amountPaise: 6400,
-        }),
-      });
-
-      saveHostSessionMeta({
-        id: sid,
-        hostToken,
-        shareSlug: snapshot.session.share_slug,
-        title: snapshot.session.title || 'Odisha Spice Kitchen (Sample)',
-        createdAt: snapshot.session.created_at,
-      });
-
-      router.push(`/host/${sid}`);
-    } catch (e) {
-      alert(e instanceof Error ? e.message : 'Could not create sample bill');
-    } finally {
-      setCreatingSample(false);
-    }
-  }
 
   return (
     <div className="min-h-screen flex flex-col bg-[#141413] text-[#F3EFE6]">
@@ -135,9 +60,9 @@ export default function HomePage() {
                 Read the receipt once. Settle every paisa cleanly.
               </h1>
               <p className="text-sm sm:text-base text-[#A8A296] leading-relaxed max-w-xl">
-                Built for dim restaurant tables and late-night reconciliations. Photograph a bill
-                (even rotated or offline), write who shared what in plain text, and send friends a
-                single link with exact UPI totals.
+                Post-dinner math shouldn&apos;t feel like an exam. Scan the receipt, assign items
+                yourself or share the room so your squad can claim their own, and get exact UPI
+                totals in seconds.
               </p>
             </div>
 
@@ -164,15 +89,6 @@ export default function HomePage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-4 text-xs text-[#757066]">
-              <button
-                type="button"
-                onClick={handleLaunchSample}
-                disabled={creatingSample}
-                className="text-[#A8A296] hover:text-[#F3EFE6] underline underline-offset-4 disabled:opacity-50 cursor-pointer"
-              >
-                {creatingSample ? 'Creating sample bill...' : 'Load sample bill (Hotel Inn Lunch)'}
-              </button>
-              <span aria-hidden="true">·</span>
               <span>No account needed</span>
               <span aria-hidden="true">·</span>
               <span>Offline photo queue supported</span>
@@ -228,7 +144,7 @@ export default function HomePage() {
                   <Link href="/new" className="text-[#D97706] hover:underline">
                     Add a Bill
                   </Link>{' '}
-                  or load the sample bill to inspect the workspace.
+                  to open a split.
                 </div>
               ) : (
                 <ul className="divide-y divide-[#2E2C27]">
