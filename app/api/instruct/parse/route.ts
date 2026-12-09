@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { parseInstructionToOps } from '@/lib/ai/gemini';
+import { parseInstructionToOps, tryFastLocalParse } from '@/lib/ai/gemini';
 import { resolveOpsToPreview } from '@/lib/ai/resolver';
 import { getSessionSnapshotById, verifyHostToken } from '@/lib/db/repository';
 import { checkRateLimit } from '@/lib/rateLimit';
@@ -34,6 +34,11 @@ export async function POST(req: NextRequest) {
     const snapshot = await getSessionSnapshotById(sessionId);
     if (!snapshot) {
       return NextResponse.json({ error: 'Session not found' }, { status: 404 });
+    }
+
+    const fastLocal = tryFastLocalParse(instruction, snapshot);
+    if (fastLocal) {
+      return NextResponse.json(fastLocal);
     }
 
     const { ops, mode } = await parseInstructionToOps({

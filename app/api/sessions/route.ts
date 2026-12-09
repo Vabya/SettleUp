@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { createSession } from '@/lib/db/repository';
+import { checkRateLimit } from '@/lib/rateLimit';
 
 const CreateSessionSchema = z.object({
   id: z.string().uuid().optional(),
@@ -14,6 +15,15 @@ const CreateSessionSchema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
+    const ip = req.headers.get('x-forwarded-for') || 'local';
+    const rl = checkRateLimit(`create_session:${ip}`, 30, 60 * 60 * 1000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: 'Too many bills created from this connection. Please wait a bit.' },
+        { status: 429 }
+      );
+    }
+
     const body = await req.json();
     const parsed = CreateSessionSchema.parse(body);
     const created = await createSession(parsed);

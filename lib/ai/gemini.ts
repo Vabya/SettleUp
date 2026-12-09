@@ -1,8 +1,10 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import {
   fuzzyMatchItem,
+  resolveOpsToPreview,
   tokenSetSimilarity,
   wordSimilarity,
+  type PreviewEntry,
 } from './resolver';
 import {
   ParseOpsResponseSchema,
@@ -11,7 +13,7 @@ import {
   type Op,
   type ReceiptExtraction,
 } from './schemas';
-import type { Item, Participant, Preorder, Rule } from '@/lib/types';
+import type { Item, Participant, Preorder, Rule, SessionSnapshot } from '@/lib/types';
 
 export function isGeminiConfigured(): boolean {
   return Boolean(process.env.GEMINI_API_KEY?.trim());
@@ -255,6 +257,30 @@ function normalizeGeminiPayload(raw: unknown): { ops: unknown[] } {
     });
 
   return { ops: normalized };
+}
+
+/**
+ * Runs the zero-cost deterministic heuristic parser + resolver first.
+ * Returns immediately only when every clause is cleanly understood and ready,
+ * avoiding a Gemini API call for structured pastes.
+ */
+export function tryFastLocalParse(
+  instruction: string,
+  snapshot: SessionSnapshot
+): { ops: Op[]; preview: PreviewEntry[]; mode: 'heuristic' } | null {
+  const ops = heuristicParseInstruction(
+    instruction,
+    snapshot.items,
+    snapshot.participants
+  );
+  if (ops.length === 0 || ops.some((o) => o.op === 'ambiguous')) {
+    return null;
+  }
+  const preview = resolveOpsToPreview(ops, snapshot, instruction);
+  if (preview.length === 0 || preview.some((p) => p.status !== 'ready')) {
+    return null;
+  }
+  return { ops, preview, mode: 'heuristic' };
 }
 
 export async function parseInstructionToOps(input: {

@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next';
+import { Analytics } from '@vercel/analytics/next';
 import './globals.css';
 import { PwaRegistrar } from '@/components/PwaRegistrar';
 
@@ -31,6 +32,7 @@ export default function RootLayout({
       <body className="min-h-full bg-[#141413] text-[#F3EFE6] selection:bg-[#D97706] selection:text-[#141413]">
         <PwaRegistrar />
         {children}
+        <Analytics />
       </body>
     </html>
   );

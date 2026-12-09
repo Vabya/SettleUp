@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { heuristicParseInstruction } from '@/lib/ai/gemini';
+import { heuristicParseInstruction, tryFastLocalParse } from '@/lib/ai/gemini';
 import { resolveOpsToPreview } from '@/lib/ai/resolver';
 import { matchPreordersDeterministic, normalizeFoodName } from '@/lib/preorder/matcher';
 import type { Item, Participant, Preorder, PublicSession, SessionSnapshot } from '@/lib/types';
@@ -242,6 +242,22 @@ Rasmalai / Rajalaxmi 1, Srujal 1, Piyush 1
       expect(extraIceCream.amountPaise).toBe(15000);
       expect(extraIceCream.participantNames).toEqual(['Rajalaxmi', 'Sarenya', 'Kritesh']);
     }
+  });
+
+  it('tryFastLocalParse short-circuits structured slash syntax without Gemini, and returns null on ambiguous text', () => {
+    const fast = tryFastLocalParse(
+      'Cheese Corn Omelette / Amrit Sarenya',
+      snapshot
+    );
+    expect(fast).not.toBeNull();
+    expect(fast?.mode).toBe('heuristic');
+    expect(fast?.preview.some((p) => p.action?.type === 'assign')).toBe(true);
+
+    const messy = tryFastLocalParse(
+      'maybe give the spicy starter to whoever arrived late',
+      snapshot
+    );
+    expect(messy).toBeNull();
   });
 });
 
